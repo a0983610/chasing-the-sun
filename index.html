@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>逐日</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23281a2c'/%3E%3Ccircle cx='16' cy='15' r='7' fill='none' stroke='%23f2b25a' stroke-width='2.4'/%3E%3Cpath d='M3 25 Q12 18 20 23 T30 21 V32 H3Z' fill='%23c8703a'/%3E%3C/svg%3E">
+<style>
+  :root { --ink: #fff3dc; --gold: #f6c27a; --dim: rgba(255, 240, 215, .62); --kai: "DFKai-SB", "BiauKaiTC", "BiauKai", "Kaiti TC", "KaiTi", "Noto Serif TC", serif; --hei: "Microsoft JhengHei Light", "Microsoft JhengHei UI Light", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; --lat: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0d0a12; overflow: hidden; color: var(--ink); font-family: var(--hei); user-select: none; -webkit-user-select: none; }
+  canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; outline: none; }
+  .layer { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .9s ease; visibility: hidden; }
+  .layer.on { opacity: 1; visibility: visible; }
+  .layer.on .hit { pointer-events: auto; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  button:focus-visible { outline: 1px solid var(--gold); outline-offset: 6px; }
+
+  /* 載入 */
+  #loading { background: radial-gradient(120% 90% at 50% 108%, #6b3a2c 0%, #35203a 38%, #120d1a 78%); transition: opacity 1.4s ease; z-index: 9; display: grid; place-items: center; }
+  #loading svg { width: 132px; height: 132px; overflow: visible; }
+  #loading .t { position: absolute; bottom: 16%; letter-spacing: .5em; text-indent: .5em; font-size: 13px; color: var(--dim); }
+  #loading .err { position: absolute; bottom: 24%; max-width: 560px; text-align: center; line-height: 1.9; font-size: 15px; }
+
+  /* 標題 */
+  #title .name { position: absolute; right: 9.5vw; top: 12vh; font-family: var(--kai); font-weight: 400; margin: 0; font-size: min(21vh, 13vw); line-height: 1.02; writing-mode: vertical-rl; letter-spacing: .02em; text-shadow: 0 0 46px rgba(255, 176, 90, .45), 0 2px 18px rgba(60, 20, 20, .35); }
+  #title .lat { position: absolute; right: calc(9.5vw + min(23vh, 14.4vw)); top: 13.4vh; writing-mode: vertical-rl; font-family: var(--lat); font-style: italic; letter-spacing: .34em; font-size: 14px; color: var(--dim); }
+  #title { background: linear-gradient(180deg, transparent 74%, rgba(48, 18, 26, .5) 100%); }
+  #title .go { position: absolute; right: calc(9.5vw + min(10.5vh, 6.5vw)); transform: translateX(50%); top: calc(15vh + min(43vh, 26.6vw)); padding: 14px 30px; font-size: 22px; white-space: nowrap; letter-spacing: .52em; text-indent: .52em; text-shadow: 0 1px 14px rgba(50, 16, 20, .7); }
+  #title .go::after { content: ""; position: absolute; left: 50%; bottom: 2px; height: 1px; width: 64px; transform: translateX(-50%); background: linear-gradient(90deg, transparent, var(--gold), transparent); transition: width .5s ease; }
+  #title .go:hover::after { width: 210px; }
+  #title .keys { position: absolute; left: 50%; bottom: 3.6vh; transform: translateX(-50%); white-space: nowrap; font-size: 13px; letter-spacing: .14em; color: rgba(255, 240, 215, .8); text-shadow: 0 1px 10px rgba(40, 12, 16, .8); }
+  #title .best { position: absolute; left: 5vw; top: 5vh; font-size: 13px; letter-spacing: .18em; color: var(--dim); }
+  .keys b, .hint b { font-weight: 400; color: var(--ink); border-bottom: 1px solid rgba(255, 220, 170, .5); padding: 0 .28em 1px; margin: 0 .18em; }
+
+  /* 滑行中 */
+  #hud .dial { position: absolute; left: 50%; top: 22px; width: 300px; margin-left: -150px; overflow: visible; }                /* 這裡不用 filter：太陽一動就要整塊重算陰影，玩的時候會掉格（D015） */
+  #hud .dash { position: absolute; left: 50%; top: 104px; transform: translateX(-50%); font-size: 12px; letter-spacing: .3em; text-indent: .3em; color: var(--gold); opacity: 0; transition: opacity .5s; text-shadow: 0 1px 8px rgba(40, 10, 10, .8); }
+  #hud .dash.on { opacity: 1; }
+  #stage { position: absolute; left: 0; right: 0; top: 25vh; text-align: center; font-family: var(--kai); font-size: 46px; letter-spacing: .5em; text-indent: .5em; opacity: 0; text-shadow: 0 0 34px rgba(255, 180, 100, .5), 0 2px 14px rgba(50, 16, 20, .55); }
+  #stage small { display: block; font-family: var(--lat); font-style: italic; font-size: 14px; letter-spacing: .4em; margin-bottom: 12px; color: var(--dim); }
+  #stage, #pop, .hint { will-change: opacity, transform; }        /* 只動透明度和縮放，不動字距：字距每格都要重新排版 */
+  #stage.show { animation: rise 4.6s ease both; }
+  @keyframes rise { 0% { opacity: 0; transform: scale(1.09); } 22%, 66% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(.98); } }
+  #pop { position: absolute; left: 0; right: 0; top: 63vh; text-align: center; font-size: 17px; letter-spacing: .42em; text-indent: .42em; opacity: 0; color: #ffe2ac; text-shadow: 0 0 18px rgba(255, 170, 70, .85), 0 1px 8px rgba(60, 20, 10, .8); }
+  #pop.show { animation: pop 1.35s ease both; }
+  @keyframes pop { 0% { opacity: 0; transform: translateY(12px); } 16%, 55% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-14px); } }
+  .hint { position: absolute; left: 0; right: 0; bottom: 9vh; text-align: center; font-size: 17px; letter-spacing: .14em; opacity: 0; transition: opacity .7s; text-shadow: 0 1px 12px rgba(40, 12, 16, .95), 0 0 3px rgba(40, 12, 16, .6); }
+  .hint.on { opacity: 1; }
+
+  /* 暫停、拍照、結局 */
+  #pause.on { backdrop-filter: blur(5px); } #photo.on .bar { backdrop-filter: blur(9px); }
+  #pause { background: rgba(18, 10, 22, .46); display: grid; place-items: center; transition-duration: .35s; }
+  .menu { text-align: center; } .menu h2 { font-family: var(--kai); font-weight: 400; font-size: 54px; letter-spacing: .4em; text-indent: .4em; margin: 0 0 30px; }
+  .menu button { display: block; margin: 6px auto; padding: 9px 26px; font-size: 17px; letter-spacing: .3em; text-indent: .3em; color: var(--dim); transition: color .25s; } .menu button:hover { color: var(--ink); }
+  .menu .keys { font-size: 13px; line-height: 2.3; letter-spacing: .1em; margin-top: 30px; color: var(--dim); }
+  #photo { transition-duration: .25s; } #photo .bar { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; gap: 26px; align-items: center; padding: 13px 26px; background: rgba(20, 11, 22, .52); border: 1px solid rgba(255, 224, 180, .16); border-radius: 999px; font-size: 13px; letter-spacing: .12em; white-space: nowrap; }
+  #photo label { display: flex; align-items: center; gap: 11px; color: var(--dim); } #photo input { width: 118px; accent-color: #e9a555; height: 3px; }
+  #photo .bar button { padding: 5px 4px; letter-spacing: .16em; } #photo .bar button:hover { color: var(--gold); }
+  #photo .tip { position: absolute; left: 0; right: 0; bottom: 88px; text-align: center; font-size: 12px; letter-spacing: .16em; color: var(--dim); text-shadow: 0 1px 8px #1a0d14; }
+  #flash { position: fixed; inset: 0; background: #fff6e2; opacity: 0; pointer-events: none; } #flash.go { animation: fl .5s ease-out; } @keyframes fl { 0% { opacity: .85; } 100% { opacity: 0; } }
+  #end { transition-duration: 1.8s; background: linear-gradient(78deg, rgba(30, 11, 20, .62) 0%, rgba(30, 11, 20, .30) 26%, transparent 50%); } #end .box { position: absolute; left: 7vw; bottom: 11vh; max-width: 560px; }
+  #end h2 { font-family: var(--kai); font-weight: 400; font-size: min(12vh, 96px); margin: 0; letter-spacing: .1em; line-height: 1.1; text-shadow: 0 0 40px rgba(255, 180, 100, .4), 0 2px 16px rgba(20, 8, 20, .6); }
+  #end p { font-size: 16px; letter-spacing: .16em; line-height: 2.1; margin: 14px 0 26px; color: var(--ink); opacity: .86; text-shadow: 0 1px 12px rgba(20, 8, 16, .9); }
+  #end dl { display: flex; gap: 40px; margin: 0 0 30px; } #end dt { font-size: 12px; letter-spacing: .24em; color: var(--dim); margin-bottom: 6px; } #end dd { margin: 0; font-family: var(--lat); font-size: 30px; } #end dd small { font-size: 14px; color: var(--dim); font-family: var(--hei); margin-left: 3px; }
+  #end .again { font-size: 18px; letter-spacing: .36em; padding: 10px 0; border-bottom: 1px solid rgba(255, 214, 160, .5); } #end .again:hover { color: var(--gold); } #end .to { margin-left: 34px; font-size: 14px; letter-spacing: .24em; color: var(--dim); } #end .to:hover { color: var(--ink); }
+  .noui .layer:not(#loading):not(#photo) { opacity: 0 !important; }
+  .playing canvas#view { cursor: none; }
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+
+<div id="hud" class="layer">
+  <svg class="dial" viewBox="0 0 300 86" fill="none" stroke-linecap="round">
+    <path d="M30 70 A120 55 0 0 1 270 70" stroke="rgba(60,22,24,.16)" stroke-width="5"/><path d="M30 70 A120 55 0 0 1 270 70" stroke="rgba(255,240,215,.30)" stroke-width="1.2"/>
+    <path id="arc" stroke="#ffd08a" stroke-width="1.8"/>
+    <g id="ticks"></g>
+    <g id="sun"><circle id="halo" r="16" fill="rgba(255,176,84,.22)"/><circle r="6.2" fill="#fff0cf"/><circle r="11" stroke="rgba(255,240,215,.28)" stroke-width="1.6"/><circle id="energy" r="11" stroke="#ffc46e" stroke-width="2.1" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90)"/></g>
+  </svg>
+  <div class="dash" id="dashTip">Shift　光之疾走</div>
+  <div id="stage"></div><div id="pop"></div><div id="hint" class="hint"></div>
+</div>
+
+<div id="title" class="layer">
+  <div class="best" id="best"></div>
+  <h1 class="name">逐日</h1><div class="lat">Chasing the Sun</div>
+  <button class="go hit" id="go">啟程</button>
+  <div class="keys"><b>A</b><b>D</b>或滑鼠 轉向　·　<b>空白鍵</b>或滑鼠左鍵 按住壓低、放開飛起　·　<b>Shift</b>光之疾走　·　<b>P</b>拍照　<b>Esc</b>暫停　<b>M</b>靜音</div>
+</div>
+
+<div id="pause" class="layer"><div class="menu">
+  <h2>歇腳</h2>
+  <button class="hit" id="resume">繼續</button><button class="hit" id="toPhoto">拍照模式</button><button class="hit" id="mute">聲音：開</button><button class="hit" id="restart">重新啟程</button><button class="hit" id="toTitle">回到標題</button>
+  <div class="keys">下坡<b>按住</b>加速　上坡蓄力　過稜線<b>放開</b>飛起<br>空中對準下一個下坡<b>按住</b>栽下去，就是完美落地</div>
+</div></div>
+
+<div id="photo" class="layer">
+  <div class="tip">拖曳轉動　滾輪遠近　右鍵拖曳平移　Esc 離開</div>
+  <div class="bar hit"><label>太陽<input id="pSun" type="range" min="-9" max="20" step="0.1"></label><label>視角<input id="pFov" type="range" min="16" max="95" step="1"></label><label>景深<input id="pDof" type="range" min="0" max="1" step="0.01" value="0"></label><button id="pSave">存成圖</button><button id="pExit">離開</button></div>
+</div>
+
+<div id="end" class="layer"><div class="box">
+  <h2 id="endName"></h2><p id="endText"></p><dl id="endStats"></dl>
+  <button class="again hit" id="again">再次啟程</button><button class="to hit" id="endTitle">回到標題</button>
+</div></div>
+
+<div id="loading" class="layer on">
+  <svg viewBox="-66 -66 132 132" fill="none"><circle r="46" stroke="rgba(255,230,190,.16)" stroke-width="1.5"/><circle id="bar" r="46" stroke="#f3b566" stroke-width="2.4" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90)" stroke-linecap="round"/><circle id="core" r="9" fill="#ffd9a0" opacity=".55"/></svg>
+  <div class="t" id="loadText">風正在堆起沙丘</div>
+</div>
+<div id="flash"></div>
+
+<script src="lib/three.min.js"></script>
+<script src="src/core.js"></script>
+<script src="src/rules.js"></script>
+<script src="src/world.js"></script>
+<script src="src/shapes.js"></script>
+<script src="src/sdf.js"></script>
+<script src="src/shadow.js"></script>
+<script src="src/terrain.js"></script>
+<script src="src/sky.js"></script>
+<script src="src/rider.js"></script>
+<script src="src/ruins.js"></script>
+<script src="src/fx.js"></script>
+<script src="src/post.js"></script>
+<script src="src/sound.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>
