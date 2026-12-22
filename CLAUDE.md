@@ -1,4 +1,4 @@
-# CLAUDE.md — 在 game3d 動手前先讀這份
+# CLAUDE.md — 在 chasing-the-sun（《逐日》）動手前先讀這份
 
 《逐日》：披風旅人在黃昏沙海上高速滑行的 three.js 遊戲。目的是**展示 Claude 能把畫面做到多好**，所以畫面優先於功能數量。
 
