@@ -1,0 +1,4 @@
+# 測試截圖預設輸出的地方（看完就可以刪），見 e2e測試.md
+tests/out/
+# 這台電腦自己的 Claude 設定
+.claude/settings.local.json
