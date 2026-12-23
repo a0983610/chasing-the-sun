@@ -53,9 +53,12 @@
 | `src/world.js` | 路線、拱門、遺跡和光擺在哪、每一段的天氣 |
 | `src/terrain.js` | 沙丘 |
 | `src/core.js`、`src/sky.js` | 天色、太陽、雲、星空 |
-| `src/rider.js` | 旅人的姿勢和披風 |
+| `src/rider.js` | 旅人的材質、姿勢和動作 |
+| `src/figure.js` | 旅人和滑板的造型、骨架 |
+| `src/cloth.js` | 會飄的布：披風、長衣、腰帶 |
 | `src/ruins.js` | 拱門、列柱、巨像、沙鰩、日輪 |
-| `src/shapes.js`、`src/sdf.js` | 人物和遺跡的造型，轉成網格 |
+| `src/shapes.js` | 遺跡的造型 |
+| `src/sdf.js` | 把造型轉成網格 |
 | `src/fx.js` | 光之碎片、噴沙、滑痕、沙暴 |
 | `src/shadow.js`、`src/post.js` | 影子、泛光、光束、調色 |
 | `src/sound.js` | 風聲、音效、配樂 |

@@ -187,7 +187,7 @@ float propShadow(vec3 p){
   float s=1.;
   if(uShadowOn.x>.5){
     vec3 q=(uShadowMat0*vec4(p,1.)).xyz; vec2 e=abs(q.xy-.5);
-    if(max(e.x,e.y)<.49&&q.z<1.) s=min(s,shadowTap(uShadow0,vec3(q.xy,q.z-.0012),1./700.));
+    if(max(e.x,e.y)<.49&&q.z<1.) s=min(s,shadowTap(uShadow0,vec3(q.xy,q.z-.00035),1./420.));
   }
   if(uShadowOn.y>.5){
     vec3 q=(uShadowMat1*vec4(p,1.)).xyz; vec2 e=abs(q.xy-.5); float m=max(e.x,e.y);

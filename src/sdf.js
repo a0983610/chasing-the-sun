@@ -1,5 +1,5 @@
 /* ============================================================
-   sdf.js — 距離場塑形，再轉成網格（人物、遺跡共用，見 開發筆記 D007、D013）
+   sdf.js — 距離場塑形，再轉成網格（人物、遺跡共用，見 開發筆記 D007、D013、D021）
    形狀函式 fn(x,y,z) 回傳離表面多遠（裡面是負的）。圓滑融接、挖洞、缺角都是距離的加減。
    sdfCore 不用任何外面的東西，整個函式轉成字串丟進 blob Worker 平行跑（file:// 不能載 Worker 檔，見 D004）。
    ============================================================ */
@@ -118,21 +118,23 @@ return { S, mesh };
 }
 
 /* 一次算好幾個形狀：開幾個 Worker 分著做，做完回報進度；開不起來就在原地算 */
-const T = THREE, G = window.G;
+const T = THREE, G = window.G, LIBS = [window.shapeLib, window.figureLib];
+G.figure = window.figureLib(sdfCore().S);                   // 旅人的骨架和披肩的形狀，擺姿勢、掛披風要用
 G.meshAll = async function (names, progress) {
-  const lib = window.shapeLib, out = {}, t0 = performance.now(); let done = 0;
+  const out = {}, t0 = performance.now(); let done = 0;
   const toGeo = m => {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.BufferAttribute(m.P, 3)); g.setAttribute('normal', new T.BufferAttribute(m.nor, 3)); g.setAttribute('aAO', new T.BufferAttribute(m.ao, 1));
     g.setIndex(new T.BufferAttribute(m.idx, 1)); g.userData.ids = m.ids;
+    if (m.ed) g.setAttribute('aEd', new T.BufferAttribute(m.ed, 1));
     if (m.bi) { g.setAttribute('aBone', new T.BufferAttribute(m.bi, 3)); g.setAttribute('aWt', new T.BufferAttribute(m.bw, 3)); }
     g.computeBoundingSphere(); return g;
   };
   const got = (name, m) => { out[name] = toGeo(m); progress(++done / names.length); };
-  const here = async list => { const c = sdfCore(), shapes = lib(c.S); for (const n of list) { got(n, shapes.run(n, c.mesh)); await new Promise(r => setTimeout(r)); } };
+  const here = async list => { const c = sdfCore(), L = LIBS.map(f => f(c.S)); for (const n of list) { got(n, L.find(l => l.names.includes(n)).run(n, c.mesh)); await new Promise(r => setTimeout(r)); } };
   let url;
   try {
-    const src = `'use strict';const c=(${sdfCore.toString()})();const L=(${lib.toString()})(c.S);onmessage=e=>{const m=L.run(e.data,c.mesh);postMessage({name:e.data,m},[m.P.buffer,m.nor.buffer,m.ao.buffer,m.idx.buffer]);};`;
+    const src = `'use strict';const c=(${sdfCore.toString()})();const L=[${LIBS.map(String).join(',')}].map(f=>f(c.S));onmessage=e=>{const m=L.find(l=>l.names.includes(e.data)).run(e.data,c.mesh);postMessage({name:e.data,m},[m.P.buffer,m.nor.buffer,m.ao.buffer,m.idx.buffer]);};`;
     url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
     const queue = names.slice(), n = Math.min(queue.length, Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2)));
     await Promise.all(Array.from({ length: n }, () => new Promise((ok, bad) => {

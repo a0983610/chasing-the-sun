@@ -1,4 +1,4 @@
-// e2e 測試（E1～E21）：Playwright 用 file:// 開 index.html，按真的鍵盤滑鼠、用真的手指。跑法：node tests/e2e.cjs [E3 E9 …]
+// e2e 測試（E1～E24）：Playwright 用 file:// 開 index.html，按真的鍵盤滑鼠、用真的手指。跑法：node tests/e2e.cjs [E3 E9 …]
 // 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
 // 電腦四頁同時跑，跑完再跑手機三頁；速度不在這裡量（那是 perf.cjs，要單獨跑）
 'use strict';
@@ -164,6 +164,60 @@ async function picture(p) {
   });
 }
 
+/* 旅人的動作和身上的布：直接讀骨頭和布的位置。重新擺好之後 1.5 秒內不會有隨機小動作，都在這段時間裡量 */
+async function figure(p) {
+  await test('E22', '旅人動起來有先後：頭先轉，胯、胸跟上，手最後；落地會沉下去再起來，腳不離板', async () => {
+    const r = await p.evaluate(() => {
+      const g = __game, B = G.Rider.bones, J = G.figure.J, at = (i, q) => new THREE.Vector3(...q).applyMatrix4(B[i]), e = i => B[i].elements; g.manual = true; let gap = 0;
+      const feet = () => { gap = Math.max(gap, at(12, J.anL).distanceTo(at(13, J.anL)), at(15, J.anR).distanceTo(at(16, J.anR))); };
+      // 同一個起點各滑一次，有轉和沒轉相減，才不會把地形算進去
+      const run = steer => { const o = []; g.input = {}; g.jump({ s: 300, speed: 34 }); g.step(18); g.input = { steer }; for (let i = 0; i < 66; i++) { g.step(1); feet(); o.push([Math.atan2(e(3)[8], e(3)[10]), e(0)[4], Math.atan2(e(2)[8], e(2)[10]), at(10, J.wrR).y - at(2, [0, 1.32, 0]).y]); } return o; };
+      const none = run(0), late = [1, -1].map(s => { const a = run(s); return [0, 1, 2, 3].map(k => { const d = a.map((q, i) => q[k] - none[i][k]), end = d.slice(-8).reduce((x, y) => x + y) / 8; return { t: d.findIndex(x => x / end > .5), end }; }); });
+      let deep = 0, back = 0, air = 0; g.input = {}; g.jump({ s: 300, speed: 46 }); for (let i = 0; i < 1500; i++) { g.step(1); if (g.world.ground) { if (air > 30) break; air = 0; } else air++; }
+      const hip = () => at(0, [0, .93, 0]).y; const h = []; for (let i = 0; i < 80; i++) { h.push(hip()); g.step(1); feet(); } deep = Math.min(...h.slice(0, 40)); back = Math.max(...h.slice(h.indexOf(deep)));
+      g.jump({ s: 300, speed: 40, energy: 1 }); g.input = { dash: true }; for (let i = 0; i < 60; i++) { g.step(1); feet(); } g.input = null; g.manual = false; return { late, air, first: h[0], deep, back, gap };
+    });
+    for (const [n, q] of [['右轉', r.late[0]], ['左轉', r.late[1]]]) { ok(q.every(x => Math.abs(x.end) > .04), `${n}：有部位幾乎沒動 ${q.map(x => x.end.toFixed(2))}`); const t = q.map(x => x.t); ok(t[0] < t[1] && t[1] < t[2] && t[2] < t[3], `${n}：頭、胯、胸、手轉到一半的時間是第 ${t} 格，沒有依序`); }
+    ok(r.air > 30, '沒有真的騰空，等於沒測落地'); ok(r.first - r.deep > .06 && r.back - r.deep > .06, `落地沒有吸震：胯 ${r.first.toFixed(2)} → ${r.deep.toFixed(2)} → ${r.back.toFixed(2)} 公尺`); ok(r.gap < .01, `腳跟小腿脫開 ${(r.gap * 100).toFixed(1)} 公分`);
+    return `右轉第 ${r.late[0].map(x => x.t)} 格、左轉第 ${r.late[1].map(x => x.t)} 格；落地沉 ${((r.first - r.deep) * 100).toFixed(0)}cm`;
+  });
+
+  await test('E23', '披風、長衣、腰帶：不穿進身體、不像橡皮筋拉長、不埋進沙、真的在飄', async () => {
+    const r = await p.evaluate(() => {
+      const g = __game, R = G.Rider, H = G.Terrain.height, v = new THREE.Vector3(), out = {}; g.manual = true;
+      for (const n in R.cloths) out[n] = { n: 0, nan: 0, inside: 0, deep: 0, sand: 0, long: [], tip: [] };
+      const look = () => { for (const n in R.cloths) {
+        const m = R.cloths[n].mesh, P = m.geometry.attributes.position.array, A = m.geometry.attributes.aR.array, o = out[n], base = m.matrix.elements, w = R.cloths[n].W * 2 - 2, rows = P.length / 3 / w;
+        for (let q = w * 4; q < P.length / 3; q++) { const x = P[q * 3], y = P[q * 3 + 1], z = P[q * 3 + 2]; o.n++; if (!isFinite(x + y + z)) { o.nan++; continue; }
+          let hit = 0; for (const k of R.cloths[n].caps) { const c = R.caps[k], ex = c.b.x - c.a.x, ey = c.b.y - c.a.y, ez = c.b.z - c.a.z, t = Math.min(Math.max(((x - c.a.x) * ex + (y - c.a.y) * ey + (z - c.a.z) * ez) / (ex * ex + ey * ey + ez * ez), 0), 1), d = c.r0 + (c.r - c.r0) * t - Math.hypot(x - c.a.x - ex * t, y - c.a.y - ey * t, z - c.a.z - ez * t); if (d > .015) hit = 1; o.deep = Math.max(o.deep, d); } o.inside += hit;
+          if (y + base[13] < H(x + base[12], z + base[14]) - .10) o.sand++; const u = q - w; o.long.push(Math.hypot(x - P[u * 3], y - P[u * 3 + 1], z - P[u * 3 + 2]) / Math.hypot(A[q * 2] - A[u * 2], A[q * 2 + 1] - A[u * 2 + 1])); }
+        o.tip.push(Array.from(P.slice((rows - 1) * w * 3)));
+      } };
+      // 下襬每個點在直滑那一段晃了多大，取中間值：只有一角在抖不算
+      const wave = T => { const a = []; for (let k = 0; k < T[0].length; k += 3) a.push(Math.hypot(...[0, 1, 2].map(c => { const q = T.map(t => t[k + c]); return Math.max(...q) - Math.min(...q); }))); return a.sort((x, y) => x - y)[a.length >> 1]; };
+      for (const [o, inp, n] of [[{ s: 300, speed: 34 }, {}, 60], [{ s: 300, speed: 34 }, { steer: 1 }, 60], [{ s: 300, speed: 34 }, { steer: -1 }, 60], [{ s: 300, speed: 40 }, { press: true }, 60], [{ s: 300, speed: 40, energy: 1 }, { dash: true }, 50], [{ s: 300, speed: 46 }, {}, 200]]) { g.input = {}; g.jump(o); g.step(10); g.input = inp; for (let i = 0; i < n; i += 4) { g.step(4); look(); } }
+      g.toTitle(); g.step(60); for (let i = 0; i < 20; i++) { g.step(4); look(); } g.input = null; g.manual = false;
+      for (const n in out) { const o = out[n]; o.long.sort((a, b) => a - b); o.p99 = o.long[Math.floor(o.long.length * .99)]; o.max = o.long[o.long.length - 1]; o.wave = wave(o.tip.slice(0, 15)); delete o.long; delete o.tip; } return out;
+    });
+    const name = { cape: '披風', coat: '長衣', sash: '腰帶' };
+    for (const n in r) { const o = r[n], c = name[n]; ok(o.n > 5000 && !o.nan, `${c}：取到 ${o.n} 點、壞掉 ${o.nan} 點`); ok(o.inside / o.n < .01, `${c}有 ${(o.inside / o.n * 100).toFixed(1)}% 穿進身體，最深 ${(o.deep * 100).toFixed(1)} 公分`); ok(o.p99 < 1.4,`${c}被拉長到 ${o.p99.toFixed(2)} 倍`); ok(o.sand / o.n < .03, `${c}有 ${(o.sand / o.n * 100).toFixed(1)}% 埋在沙裡`); ok(o.wave > .03, `${c}幾乎不動：${(o.wave * 100).toFixed(1)} 公分`); }
+    return Object.entries(r).map(([n, o]) => `${name[n]} 穿身 ${(o.inside / o.n * 100).toFixed(1)}%、拉長 ${o.p99.toFixed(2)} 倍、擺動 ${(o.wave * 100).toFixed(0)}cm`).join('；');
+  });
+
+  await test('E24', '旅人近看用細的模型、遠看換粗的，畫面上一直都有人', async () => {
+    const r = await p.evaluate(() => {
+      const g = __game, R = G.Rider, c = document.createElement('canvas'); c.width = 320; c.height = 180; const x = c.getContext('2d', { willReadFrequently: true }), out = []; g.manual = true; g.lockScale(1); g.input = {}; g.jump({ s: 300, speed: 34 }); g.step(20);
+      const shot = () => { g.draw(); g.draw(); x.drawImage(document.getElementById('view'), 0, 0, 320, 180); return x.getImageData(0, 0, 320, 180).data; }, diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 60) n++; return n; };
+      // 把身體和滑板藏起來再畫一張，差很多才代表原本真的有畫；什麼都沒動的兩張當對照。斜前方看，才不會整個人躲在披風後面
+      for (const d of [2.6, 9]) { g.cam = { a: 150, d, h: 1.3, ty: .9 }; g.step(2); const a = shot(), b = shot(); R.root.visible = false; const e = shot(); R.root.visible = true; shot(); out.push({ d, still: diff(a, b), gone: diff(b, e), on: R.body.map(m => m.visible && g.camera.layers.test(m.layers)) }); }
+      g.cam = null; g.input = null; g.lockScale(null); g.manual = false; return out;
+    });
+    ok(r[0].on[0] && !r[0].on[1], `近看沒有用細的：${r[0].on}`); ok(!r[1].on[0] && r[1].on[1], `遠看沒有換粗的：${r[1].on}`);
+    for (const [q, least] of [[r[0], 2000], [r[1], 150]]) ok(q.gone > least && q.gone > q.still * 5, `離 ${q.d} 公尺時藏起身體只差 ${q.gone} 點（沒動時差 ${q.still}），人可能沒畫出來`);
+    return r.map(q => `離 ${q.d} 公尺 ${q.gone} 點`).join('、');
+  });
+}
+
 /* ---------- 第五、六頁：手機，用真的觸控事件（Playwright 的 tap 只有一根手指，兩根要自己送） ---------- */
 async function phone(p, ids) {
   const test2 = (id, ...a) => ids.includes(id) ? test(id, ...a) : null;
@@ -286,7 +340,7 @@ async function maps(p) {
   const t0 = Date.now(), browser = await loadPlaywright().chromium.launch({ args: ARGS });
   try {
     const need = (...ids) => !only.length || only.includes('E1') || ids.some(i => only.includes(i)), jobs = [];
-    for (const [tag, fn, ids] of [['操作頁', controls, ['E2', 'E3', 'E4', 'E8', 'E10']], ['抵達頁', journey, ['E6']], ['天黑頁', journey, ['E7', 'E9']], ['畫面頁', picture, ['E5', 'E11', 'E12']]]) if (need(...ids)) jobs.push(open(browser, tag).then(async p => { await fn(p, ids); await p.context().close(); }));
+    for (const [tag, fn, ids] of [['操作頁', controls, ['E2', 'E3', 'E4', 'E8', 'E10']], ['抵達頁', journey, ['E6']], ['天黑頁', journey, ['E7', 'E9']], ['畫面頁', async p => { await picture(p); await figure(p); }, ['E5', 'E11', 'E12', 'E22', 'E23', 'E24']]]) if (need(...ids)) jobs.push(open(browser, tag).then(async p => { await fn(p, ids); await p.context().close(); }));
     await Promise.all(jobs);
     // 手機的等電腦的跑完才開，七頁一起跑顯示卡會擠到逾時
     const small = []; for (const [tag, fn, ids, init] of [['手機操作頁', phone, ['E13', 'E14', 'E15']], ['手機版面頁', phone, ['E16', 'E17', 'E19']], ['手機顯卡頁', weakGpu, ['E18'], NO_LINEAR]]) if (need(...ids)) small.push(open(browser, tag, PHONE, init).then(async p => { await fn(p, ids); await p.context().close(); }));

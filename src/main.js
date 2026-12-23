@@ -22,7 +22,7 @@ async function boot() {
   renderer.setPixelRatio(1); renderer.toneMapping = T.NoToneMapping; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.info.autoReset = false;
   G.probe(renderer);
   scene = new T.Scene(); camera = new T.PerspectiveCamera(58, 1, .25, 16000);
-  const meshes = G.meshAll(['colossus', 'body', 'gate0', 'gate1', 'hand', 'column', 'fallen', 'broken', 'gateFar', 'seg', 'inner', 'board', 'rubble', 'segFar'], v => progress('mesh', v));
+  const meshes = G.meshAll(['colossus', 'torso', 'head', 'arm', 'leg', 'gate0', 'gate1', 'hand', 'column', 'fallen', 'broken', 'gateFar', 'seg', 'inner', 'board', 'rubble', 'segFar'], v => progress('mesh', v));
   await nap(); await G.Terrain.bake(renderer, v => progress('bake', v)); H = G.Terrain.height;
   wd = W.make(H, pick());
   const geos = await meshes;
@@ -360,6 +360,7 @@ function frame(dt) {
   if (mode !== 'photo' && (cam.sx || cam.sy)) camera.setViewOffset(innerWidth, innerHeight, cam.sx * innerWidth, cam.sy * innerHeight, innerWidth, innerHeight); else camera.view = null;
   camera.updateProjectionMatrix(); camera.updateMatrixWorld(); U.uCam.value.copy(camera.position);
   G.Terrain.update(camera); G.sky.update(camera);
+  G.Rider.detail(tmp.copy(rs.pos).setY(rs.pos.y + 1).distanceTo(camera.position) * 2 * Math.tan(camera.fov * PI / 360) / G.post.target.height);
   G.shadows.update(0, tmp.copy(rs.pos).setY(rs.pos.y + .9));
   // 遺跡不會動、太陽也慢，影子隔幾格重畫就好；沙鰩在場、或鏡頭跳到別處才馬上重畫
   camera.getWorldDirection(fwd); tmp.copy(camera.position).addScaledVector(fwd.setY(0).normalize(), 170); tmp.y = H(tmp.x, tmp.z) + 10;

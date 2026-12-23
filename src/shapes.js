@@ -1,112 +1,9 @@
 /* ============================================================
-   shapes.js — 所有用距離場塑出來的形狀：旅人、滑板、拱門、柱子、巨像、巨手、日輪
+   shapes.js — 用距離場塑出來的遺跡：拱門、柱子、巨像、巨手、日輪（旅人和滑板在 figure.js）
    整個 shapeLib 會轉成字串丟進 Worker（見 sdf.js），所以裡面不能用外面的變數。
    ============================================================ */
 window.shapeLib = function (S) {
 const { sin, cos, abs, min, max, hypot, atan2, exp, pow, floor, round, PI } = Math;
-/* ---------- 站直時的關節 ---------- */
-const J = {
-  shL: [-.185, 1.375, 0], elL: [-.335, 1.145, .03], wrL: [-.455, .930, -.03], haL: [-.490, .845, -.055],
-  hiL: [-.085, .900, 0], knL: [-.120, .500, -.03], anL: [-.140, .110, .02],
-};
-const mir = a => [-a[0], a[1], a[2]];
-for (const k of ['sh', 'el', 'wr', 'ha', 'hi', 'kn', 'an']) J[k + 'R'] = mir(J[k + 'L']);
-
-/* ---------- 身體的形狀；mat 記下最近的是哪一種料子 ----------
-   0 長袍　1 披風料（兜帽、領口）　2 纏布　3 青銅　4 皮靴　5 面具的光縫 */
-let mat = 0;
-function body(X, y, z) {
-  const x = abs(X), an = atan2(X, z), r = hypot(x, z);
-  let d = 9, m = 0;
-  const put = (v, id) => { if (v < d) { d = v; m = id; } };
-  // 軀幹、腰、袍子下襬（往下越來越寬，皺褶也越深）
-  let robe = S.cap(x, y, z * 1.30, 0, 1.335, 0, 0, 1.02, 0, .150, .118) * .84;
-  robe = S.smin(robe, S.cap(x, y, z, J.shR[0], J.shR[1], J.shR[2], J.elR[0], J.elR[1], J.elR[2], .070, .058) + sin(y * 55 + z * 30) * .0025, .05);
-  if (y < 1.1 && y > .36) {
-    const t = min(max((1.03 - y) / .54, 0), 1.15), rx = .122 + .165 * Math.pow(t, .85), rz = .104 + .170 * Math.pow(t, .85);
-    const R = 1 / hypot(sin(an) / rx, cos(an) / rz), f = (sin(an * 9 + y * 4) * .017 + sin(an * 15 - y * 7) * .008) * t;
-    let sk = (abs(r - R - f) - .010) * .72;
-    const hem = .50 + .05 * sin(an * 3 + .6) + .03 * cos(an * 2);
-    sk = max(sk, hem - y, y - 1.04);
-    if (z < 0) sk = S.smax(sk, .065 * t + .004 - x - z * .02, .012);          // 前面開衩
-    robe = S.smin(robe, sk, .022);
-  }
-  put(robe, 0);
-  // 燈籠褲、小腿纏布、靴子
-  put(S.cap(x, y, z, J.hiR[0], J.hiR[1], 0, J.knR[0], J.knR[1], J.knR[2], .100, .082) + sin(y * 48 + an * 2) * .003, 0);
-  put(S.cap(x, y, z, J.knR[0], J.knR[1] + .02, J.knR[2], J.anR[0], .25, J.anR[2], .082, .058) + sin(y * 60) * .003, 0);
-  put(S.cap(x, y, z, .133, .30, .012, J.anR[0], .10, J.anR[2], .056, .044) + abs(sin(y * 95 + X * 14)) * .0045 - .003, 2);
-  let boot = S.smin(S.ell(x - .143, y - .075, z + .055, .050, .040, .125), S.cap(x, y, z, .140, .16, .022, .141, .075, .02, .050, .048), .04);
-  put(max(boot, .043 - y), 4);
-  // 手臂：纏布、青銅護腕、手
-  const [ex, ey, ez] = J.elR, [wx, wy, wz] = J.wrR;
-  put(S.cap(x, y, z, ex, ey, ez, wx, wy, wz, .046, .033) + abs(sin((x * .6 - y) * 95)) * .004 - .002, 2);
-  const gx = ex + (wx - ex) * .45, gy = ey + (wy - ey) * .45, gz = ez + (wz - ez) * .45, hx = ex + (wx - ex) * .86, hy = ey + (wy - ey) * .86, hz = ez + (wz - ez) * .86;
-  put(S.cap(x, y, z, gx, gy, gz, hx, hy, hz, .049, .042), 3);
-  const [ax, ay, az] = J.haR;
-  let hand = S.cap(x, y, z, wx, wy, wz, ax, ay, az, .028, .032);
-  for (let i = 0; i < 4; i++) { const q = (i - 1.5) * .019; hand = S.smin(hand, S.cap(x, y, z, ax, ay, az + q, ax + .018, ay - .072 + abs(q) * .5, az + q * 1.25 - .012, .0125, .0085), .012); }
-  hand = S.smin(hand, S.cap(x, y, z, ax - .006, ay + .03, az - .025, ax - .012, ay - .022, az - .062, .013, .010), .015);
-  put(hand, 2);
-  // 腰帶、扣環、斜背帶
-  put((hypot(hypot(x * .92, z * 1.10) - .124, (y - 1.045) * .55) - .017) * .9, 4);
-  put(S.ell(X, y - 1.045, z + .128, .034, .034, .015), 3);
-  // 領口和兜帽：和披風同一塊布
-  let hood = S.ell(x, y - 1.405, z - .004, .232, .080, .168) + sin(an * 9 + y * 20) * .0045;
-  hood = S.smin(hood, S.torus(x, y - 1.462, z + .006, .088, .044), .05);
-  let h2 = S.ell(x, y - 1.600, z - .012, .126, .158, .148);
-  h2 = S.smin(h2, S.cap(x, y, z, 0, 1.700, .080, 0, 1.640, .285, .070, .008), .085) + (sin(y * 34 + z * 30 + x * 12) * .0045 + sin(y * 61 - z * 22) * .002) * min(max(z * 9 + .3, 0), 1);
-  h2 += .010 * exp(-x * x * 900) * min(max(z * 7, 0), 1);
-  h2 = S.smax(h2, -S.ell(x, y - 1.578, z + .118, .080, .112, .118), .022);
-  put(S.smin(hood, h2, .055), 1);
-  // 青銅面具＋一道發光的縫、領口的圓扣
-  const mask = S.smax(S.ell(x, y - 1.578, z + .030, .072, .098, .078), -(z + .015), .02);
-  put(mask, abs(y - 1.588 - x * .34) < .0062 && x < .046 && x > .014 ? 5 : 3);
-  put(S.ell(X, y - 1.410, z + .166, .036, .036, .014), 3);
-  mat = m;
-  return d;
-}
-/* 滑板：細長、板頭翹起，中間一道凹槽是光的路 */
-let bmat = 0;
-function board(x, y, z) {
-  const L = 1.02, u = z / L, nose = max(-z - .55, 0), tail = max(z - .72, 0);
-  const y0 = .022 + nose * nose * .95 + tail * tail * .9;
-  const w = .158 * Math.sqrt(max(1 - Math.pow(abs(u), 3.2), 0)) * (1 - .10 * exp(-u * u * 9)) + .002;
-  const q = abs(x), rib = .006 * (1 - min(q / .02, 1));
-  let d = S.box(x, y - y0 - rib, 0, w, .0135, 9, .012);
-  d = max(d, abs(z) - L + .002) * .72;
-  const groove = abs(q - w * .56) - .006, g2 = abs(y - y0 - .0135) - .007;
-  bmat = 0;
-  return max(d, -max(groove, g2) * .8);
-}
-
-
-/* ---------- 骨頭跟皮膚：每個頂點跟最近的三根骨頭走 ---------- */
-const NB = 13;
-const SEG = [
-  [[0, .84, 0], [0, 1.00, 0], .125], [[0, 1.10, 0], [0, 1.40, 0], .135], [[0, 1.55, 0], [0, 1.68, .02], .12],
-  [J.shL, J.elL, .05], [J.elL, J.haL, .03], [J.shR, J.elR, .05], [J.elR, J.haR, .03],
-  [J.hiL, J.knL, .07], [J.knL, J.anL, .05], [J.hiR, J.knR, .07], [J.knR, J.anR, .05],
-  [[-.14, .07, .02], [-.143, .06, -.12], .03], [[.14, .07, .02], [.143, .06, -.12], .03],
-];
-function skin(p) {
-  const n = p.length / 3, bi = new Float32Array(n * 3), bw = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2], w = [];
-    for (let b = 0; b < NB; b++) {
-      const s = SEG[b]; let d = max(S.cap(x, y, z, ...s[0], ...s[1], s[2], s[2]), .006);
-      if (b >= 3 && b <= 6 && abs(x) < .15) d += .2;                          // 手臂不拉動軀幹中間
-      if ((b === 11 || b === 12) && y > .16) d += .2;
-      if (b === 2 && y < 1.44) d += .2;
-      w.push([1 / (d * d * d), b]);
-    }
-    w.sort((a, b) => b[0] - a[0]);
-    const t = w[0][0] + w[1][0] + w[2][0];
-    for (let k = 0; k < 3; k++) { bi[i * 3 + k] = w[k][1]; bw[i * 3 + k] = w[k][0] / t; }
-  }
-  return { bi, bw };
-}
-
 /* ============ 遺跡（單位公尺，y＝0 大約是沙面，往下多做一截埋在沙裡） ============ */
 let rm = 0;
 const groove = (q, w, dp) => dp * exp(-(q * q) / (w * w));       // 石塊接縫：往裡凹一條
@@ -244,8 +141,6 @@ const inner = (x, y, z) => {
 
 const stone = (fn, lo, hi, cell, ao) => ({ fn, lo, hi, cell, mat: () => rm, o: { ao: ao || cell * 3, lip: 1.25, eps: .45 } });
 const all = {
-  body: { fn: body, lo: [-.60, .02, -.26], hi: [.60, 1.80, .34], cell: .0105, mat: () => mat, o: { ao: .022, lip: 1.5, eps: .35 }, skin: true },
-  board: { fn: board, lo: [-.20, -.02, -1.06], hi: [.20, .30, 1.06], cell: .0105, mat: () => bmat, o: { ao: .02, lip: 1.4, eps: .3 } },
   gate0: stone(gate(0), [-46, -22, -9], [46, 82, 9], .52, 1.5), gate1: stone(gate(1), [-46, -22, -9], [46, 82, 9], .52, 1.5),
   gateFar: stone(gate(0), [-46, -22, -9], [46, 82, 9], 1.5, 3),
   column: stone(column, [-6.6, -13, -6.6], [6.6, 48, 6.6], .30, .9), broken: stone(broken, [-6.6, -13, -6.6], [6.6, 28, 6.6], .30, .9),
@@ -254,8 +149,5 @@ const all = {
   seg: stone(seg, [-28, -20, -13], [28, 60, 13], 1.05, 3), segFar: stone(seg, [-28, -20, -13], [28, 60, 13], 3.6, 5),
   inner: stone(inner, [-30, -12, -9], [30, 16, 9], .95, 2.5),
 };
-return {
-  names: Object.keys(all),
-  run(name, mesh) { const s = all[name], m = mesh(s); if (s.skin) Object.assign(m, skin(m.P)); return m; },
-};
+return { names: Object.keys(all), run: (name, mesh) => mesh(all[name]) };
 };

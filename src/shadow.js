@@ -21,7 +21,7 @@ G.buildShadows = function (renderer, scene) {
     return { rt, cam, size, half, depth, mat, layer, casters: [] };
   };
   const maps = [
-    make(1024, 7.5, 80, 1, U.uShadow0, U.uShadowMat0),
+    make(1024, 3.0, 80, 1, U.uShadow0, U.uShadowMat0),              // 剛好包住人和飛起來的披風：一格 6 公釐，手指、帽緣在身上的影子才清楚
     make(2048, 300, 1500, 2, U.uShadow1, U.uShadowMat1),
   ];
   renderer.setRenderTarget(null);
