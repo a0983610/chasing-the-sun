@@ -1,9 +1,9 @@
-// e2e 測試（E1～E19）：Playwright 用 file:// 開 index.html，按真的鍵盤滑鼠、用真的手指。跑法：node tests/e2e.cjs [E3 E9 …]
+// e2e 測試（E1～E21）：Playwright 用 file:// 開 index.html，按真的鍵盤滑鼠、用真的手指。跑法：node tests/e2e.cjs [E3 E9 …]
 // 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
 // 電腦四頁同時跑，跑完再跑手機三頁；速度不在這裡量（那是 perf.cjs，要單獨跑）
 'use strict';
 const path = require('path'), fs = require('fs');
-const HTML = 'file:///' + (process.env.GAME || path.join(__dirname, '../index.html')).replace(/\\/g, '/');
+const HTML = 'file:///' + (process.env.GAME || path.join(__dirname, '../index.html')).replace(/\\/g, '/'), MAP = '?map=7';      // 平常每次換一張圖，測試固定同一張才能重現；換圖的事 E20 自己測
 const only = process.argv.slice(2).map(s => s.toUpperCase());
 
 /* Playwright 不另外裝，用這台電腦上已經有的（D009） */
@@ -26,13 +26,13 @@ const ok = (c, m) => { if (!c) { const e = new Error(m); e.expected = true; thro
 
 const problems = [];                                     // 每一頁的錯誤、對外連線都記在這裡，E1 最後一起看
 const PHONE = { viewport: { width: 844, height: 390 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
-async function open(browser, tag, ctx, init) {
+async function open(browser, tag, ctx, init, map = MAP) {
   const page = await (await browser.newContext(Object.assign({ viewport: { width: 1280, height: 720 }, acceptDownloads: true }, ctx))).newPage(); if (init) await page.addInitScript(init);
   page.on('pageerror', e => problems.push(`${tag} 錯誤：${e.message}`));
   page.on('console', m => { if (/CONTEXT_LOST|Context Lost/i.test(m.text())) return;      // E19 故意弄掉的
     if (m.type() === 'error' || (m.type() === 'warning' && /THREE|WebGL|shader/i.test(m.text()))) problems.push(`${tag} 主控台：${m.text().slice(0, 300)}`); });
   page.on('request', r => { if (!/^(file|data|blob):/.test(r.url())) problems.push(`${tag} 對外連線：${r.url()}`); });
-  await page.goto(HTML); await page.waitForFunction(() => window.ready, null, { timeout: 60000 }); return page;
+  await page.goto(HTML + map); await page.waitForFunction(() => window.ready, null, { timeout: 60000 }); return page;
 }
 const until = (p, fn, arg, ms) => p.waitForFunction(fn, arg, { timeout: ms || 8000 });
 /* 讓遊戲時間（不是牆上的時間）走 sec 秒，機器慢也一樣準 */
@@ -251,6 +251,36 @@ async function weakGpu(p) {
     ok(r.slope < .02, `坡度差到 ${r.slope.toFixed(3)}`); ok(r.hor < .02, `影子的地平線差到 ${r.hor.toFixed(3)}`); return note;
   });
 }
+/* ---------- 第八頁：不固定地圖，照玩家的按鈕走一輪 ---------- */
+async function maps(p) {
+  await test('E20', '每次出發換一張圖，畫面上的東西跟著搬；重新啟程還是同一張', async () => {
+    const look = () => p.evaluate(() => {
+      const wd = __game.wd, v = new THREE.Vector3(), ground = [], lane = [], far = (m, x, z) => { v.setFromMatrixPosition(m.matrixWorld); return Math.hypot(v.x - x, v.z - z); }, kids = G.Terrain.mesh.parent.children;
+      for (let s = 0; s <= wd.len; s += 40) { const z = wd.startZ - s, x = wd.center(z); ground.push(G.Terrain.height(x, z)); lane.push(x - wd.startX); }
+      const g = G.Ruins.gates, orb = G.Fx.orbs.geometry, a = orb.getAttribute('aP').array, L = G.Ruins.list, off = Math.max(...wd.gates.map((q, i) => Math.max(far(g[i].a, q.x, q.z), far(g[i].b, q.x, q.z))), far(G.Ruins.ring, wd.ring.x, wd.ring.z), ...wd.props.map((q, i) => far(L[i].m, q.x, q.z)), ...wd.orbs.map((q, i) => Math.hypot(a[i * 4] - q.x, a[i * 4 + 1] - q.y, a[i * 4 + 2] - q.z)));
+      return { seed: wd.seed, mode: __game.mode, ground, lane, off, orbs: orb.instanceCount - wd.orbs.length, extra: [L.length - wd.props.length, kids.length - wd.props.length, G.shadows.maps[1].casters.length - wd.props.length], x: __game.world.x - wd.startX };
+    });
+    const rms = (a, b) => Math.sqrt(a.reduce((t, v, i) => t + (v - b[i]) ** 2, 0) / a.length), go = async (sel, m) => { await p.click(sel); await until(p, m => __game.mode === m, m); return look(); };
+    const a = await look(), run = await go('#go', 'run'); await p.keyboard.press('Escape'); const again = await go('#restart', 'run');
+    ok(run.seed === a.seed, '按下啟程換掉了海報上那張圖'); ok(again.seed === a.seed, '玩到一半重新啟程，換成別張圖了');
+    await p.evaluate(() => { __game.manual = true; __game.input = {}; __game.jump({ s: __game.wd.len - 20 }); __game.step(700, 1 / 30); __game.input = null; __game.manual = false; }); const b = await go('#again', 'run'); await p.keyboard.press('Escape'); const c = await go('#toTitle', 'title');
+    for (const [n, q, r] of [['再次啟程', a, b], ['回到標題', b, c]]) { ok(q.seed !== r.seed, n + '沒有換圖'); const h = rms(q.ground, r.ground), l = rms(q.lane, r.lane); ok(h > 4, `${n}：一路上的沙丘幾乎一樣，只差 ${h.toFixed(1)} 公尺`); ok(l > 5, `${n}：路線幾乎一樣，只差 ${l.toFixed(1)} 公尺`); }
+    for (const q of [a, b, c]) { ok(q.off < .01, `${q.seed} 號：畫面上有東西沒搬到位，差 ${q.off.toFixed(1)} 公尺`); ok(q.orbs === 0, `${q.seed} 號：光的數量不對`); ok(q.extra.join() === a.extra.join() && !q.extra[0], `${q.seed} 號：上一張圖的東西沒收乾淨 ${q.extra}`); }
+    await p.goto(HTML + '?map=123'); await p.waitForFunction(() => window.ready, null, { timeout: 60000 }); const d = await look(), e = await p.evaluate(() => { __game.toTitle(); return __game.wd.seed; }); ok(d.seed === 123 && e === 123, `網址指定 123 號，拿到 ${d.seed}、${e}`);
+    return `${a.seed}→${b.seed}→${c.seed} 號，沙丘差 ${rms(a.ground, b.ground).toFixed(0)}、${rms(b.ground, c.ground).toFixed(0)} 公尺，路線差 ${rms(a.lane, b.lane).toFixed(0)}、${rms(b.lane, c.lane).toFixed(0)} 公尺`;
+  });
+
+  await test('E21', '每張圖的標題都看得到太陽和日輪，不會站在大沙丘後面', async () => {
+    // 356 號整個太陽被擋住、907 號是挪到稜線上才被擋住，都是真的出過的錯；要用真的沙丘查，假的地形剛好不會擋
+    const r = await p.evaluate(() => {
+      const H = G.Terrain.height, up = (x, z, y, dx, dz, far) => { const L = Math.hypot(dx, dz); let m = -1; for (let d = 4; d < far; d += 2) m = Math.max(m, (H(x + dx / L * d, z + dz / L * d) - y) / d); return m; }, out = [];
+      for (const n of [356, 907, ...Array.from({ length: 80 }, (_, i) => i + 1)]) { const w = World.make(H, n), x = w.startX, z = w.startZ, y = H(x, z) + 1, dx = w.ring.x - x, dz = w.ring.z - z, L = Math.hypot(dx, dz), hi = (w.ring.y + 300 - y) / L, lo = (H(w.ring.x, w.ring.z) - y) / L; out.push({ n, sun: Math.atan(up(x, z, y, G.sunAz.x, G.sunAz.y, 600)) * 180 / Math.PI, ring: (hi - Math.max(lo, up(x, z, y, dx, dz, 3000))) / (hi - lo) }); }
+      __game.manual = true; __game.toTitle(); __game.step(2); const elev = G.sunElev; __game.manual = false; return { out, elev };
+    });
+    for (const q of r.out) { ok(q.sun < r.elev - 2, `${q.n} 號：太陽在 ${r.elev.toFixed(0)} 度，沙丘擋到 ${q.sun.toFixed(1)} 度`); ok(q.ring > .5, `${q.n} 號：日輪只露出 ${(q.ring * 100).toFixed(0)}%`); }
+    return `${r.out.length} 張，沙丘最多擋到 ${Math.max(...r.out.map(q => q.sun)).toFixed(1)} 度（太陽 ${r.elev.toFixed(0)} 度），日輪最少露出 ${(Math.min(...r.out.map(q => q.ring)) * 100).toFixed(0)}%`;
+  });
+}
 
 (async () => {
   const t0 = Date.now(), browser = await loadPlaywright().chromium.launch({ args: ARGS });
@@ -260,6 +290,7 @@ async function weakGpu(p) {
     await Promise.all(jobs);
     // 手機的等電腦的跑完才開，七頁一起跑顯示卡會擠到逾時
     const small = []; for (const [tag, fn, ids, init] of [['手機操作頁', phone, ['E13', 'E14', 'E15']], ['手機版面頁', phone, ['E16', 'E17', 'E19']], ['手機顯卡頁', weakGpu, ['E18'], NO_LINEAR]]) if (need(...ids)) small.push(open(browser, tag, PHONE, init).then(async p => { await fn(p, ids); await p.context().close(); }));
+    if (need('E20', 'E21')) small.push(open(browser, '換圖頁', {}, null, '').then(async p => { await maps(p); await p.context().close(); }));
     await Promise.all(small); jobs.push(...small);
     await test('E1', 'file:// 開得起來，全程沒有錯誤、沒有對外連線', async () => { ok(!problems.length, problems.slice(0, 6).join('\n    ') + (problems.length > 6 ? `（共 ${problems.length} 條）` : '')); return `${jobs.length} 頁`; });
   } finally { await browser.close(); }

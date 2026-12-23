@@ -2,7 +2,7 @@
 // 一定要單獨跑，跑的時候電腦不要做別的事（編譯、掃毒都會讓數字變差，見 開發筆記 D015）。exit 0 通過、1 沒過、2 測試自己壞掉
 'use strict';
 const path = require('path');
-const HTML = 'file:///' + path.join(__dirname, '../index.html').replace(/\\/g, '/');
+const HTML = 'file:///' + path.join(__dirname, '../index.html').replace(/\\/g, '/') + '?map=7';      // 固定同一張圖，前後兩次才能比
 function loadPlaywright() {
   const a = process.env.APPDATA || '', tried = [];
   for (const t of ['playwright', path.join(a, 'npm/node_modules/@playwright/mcp/node_modules/playwright'), path.join(a, 'npm/node_modules/@playwright/cli/node_modules/playwright'), path.join(a, 'npm/node_modules/playwright')]) { try { return require(t); } catch (e) { tried.push(t); } }

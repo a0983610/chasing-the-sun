@@ -13,11 +13,11 @@ const add = { transparent: true, depthWrite: false, blending: T.CustomBlending, 
 const over = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor };
 
 Fx.build = function (renderer, scene, wd) {
+  const put = [];                                    // 換圖時要重擺的東西，見最下面的 Fx.arrange
   /* ---------- 光之碎片 ---------- */
   {
-    const n = wd.orbs.length, g = quad(), p = new Float32Array(n * 4), got = new Float32Array(n).fill(-1);
-    wd.orbs.forEach((o, i) => p.set([o.x, o.y, o.z, i * .37], i * 4));
-    g.setAttribute('aP', new T.InstancedBufferAttribute(p, 4)); const ag = new T.InstancedBufferAttribute(got, 1).setUsage(T.DynamicDrawUsage); g.setAttribute('aGot', ag);
+    const n = 1024, g = quad(), p = new Float32Array(n * 4), got = new Float32Array(n).fill(-1);      // 每張圖的數量不一樣（約 500），先留夠：排得最密也隔 6 公尺多，6600 公尺放不滿
+    const ap = new T.InstancedBufferAttribute(p, 4); g.setAttribute('aP', ap); const ag = new T.InstancedBufferAttribute(got, 1).setUsage(T.DynamicDrawUsage); g.setAttribute('aGot', ag);
     const mat = G.mat(Object.assign({
       uniforms: {},
       vertexShader: `attribute vec4 aP; attribute float aGot; varying vec2 vQ; varying float vF,vK,vD;
@@ -36,7 +36,8 @@ Fx.build = function (renderer, scene, wd) {
           vec3 c=vec3(1.,.90,.64)*core*4.6+vec3(1.,.62,.22)*(halo*2.1+ring*1.6+star*1.7);
           c*=(1.-vK)*vF*(1.-uStorm*.55*smoothstep(30.,140.,vD)); gl_FragColor=vec4(c,0.); }`,
     }, add));
-    const m = Fx.orbs = new T.Mesh(g, mat); g.instanceCount = n; m.frustumCulled = false; m.renderOrder = 70; scene.add(m);
+    const m = Fx.orbs = new T.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 70; scene.add(m);
+    put.push(wd => { wd.orbs.forEach((o, i) => p.set([o.x, o.y, o.z, i * .37], i * 4)); ap.needsUpdate = true; g.instanceCount = wd.orbs.length; });
     Fx.gotOrb = i => { got[i] = U.uTime.value; ag.needsUpdate = true; };
     Fx.resetOrbs = () => { got.fill(-1); ag.needsUpdate = true; };
   }
@@ -205,8 +206,9 @@ Fx.build = function (renderer, scene, wd) {
 
   /* ---------- 門的光：下一道門中間有一團暖光，沙暴裡也看得到；穿過去時炸開一圈 ---------- */
   {
-    const g = quad(), n = wd.gates.length + 1, a = new Float32Array(n * 4), b = new Float32Array(n * 4); wd.gates.forEach((q, i) => a.set([q.x, G.Ruins.gates[i].y + 27, q.z, 1], i * 4)); a.set([wd.ring.x, G.Ruins.ringY, wd.ring.z, 7], (n - 1) * 4);
-    const aa = new T.InstancedBufferAttribute(a, 4), ab = new T.InstancedBufferAttribute(b, 4).setUsage(T.DynamicDrawUsage); g.setAttribute('aP', aa); g.setAttribute('aQ', ab);
+    const g = quad(), n = wd.gates.length + 1, a = new Float32Array(n * 4), b = new Float32Array(n * 4);
+    const aa = new T.InstancedBufferAttribute(a, 4); put.push(wd => { wd.gates.forEach((q, i) => a.set([q.x, G.Ruins.gates[i].y + 27, q.z, 1], i * 4)); a.set([wd.ring.x, G.Ruins.ringY, wd.ring.z, 7], (n - 1) * 4); aa.needsUpdate = true; });
+    const ab = new T.InstancedBufferAttribute(b, 4).setUsage(T.DynamicDrawUsage); g.setAttribute('aP', aa); g.setAttribute('aQ', ab);
     const mat = G.mat(Object.assign({
       vertexShader: `attribute vec4 aP,aQ; varying vec2 vQ; varying float vA,vB; void main(){ vQ=position.xy; float d=distance(aP.xyz,uCam); vA=aQ.x*smoothstep(12.,90.,d)*exp(-d*mix(.00045,.0016,uStorm)); vB=aQ.y;
           if(aQ.x+aQ.y<.001){ gl_Position=vec4(2.,2.,2.,1.); return; } vec4 v=viewMatrix*vec4(aP.xyz,1.); v.xy+=position.xy*(60.*aP.w+aQ.y*70.); gl_Position=projectionMatrix*v; gl_Position.z=min(gl_Position.z,gl_Position.w*.99999); }`,
@@ -220,5 +222,9 @@ Fx.build = function (renderer, scene, wd) {
     Fx.shock = i => { b[(i < 0 ? n - 1 : i) * 4 + 1] = 1; };
     Fx.resetBeacon = () => { b.fill(0); };
   }
+
+  /* 換一張圖：光和門的光搬到新的位置（要在 Ruins.arrange 之後，門的高度是那裡算的） */
+  Fx.arrange = wd => { for (const f of put) f(wd); };
+  Fx.arrange(wd);
 };
 })();

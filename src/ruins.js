@@ -134,40 +134,44 @@ void main(){
 }`;
 
 Ruins.build = function (scene, geos, wd) {
-  const H = G.Terrain.height, list = Ruins.list = [];
+  const H = G.Terrain.height, list = Ruins.list = [];               // wd 會換：每張圖叫一次 Ruins.arrange
   const depth = G.depthMat('attribute float aAO;\n#ifdef USE_INSTANCING\n#define MM modelMatrix*instanceMatrix\n#else\n#define MM modelMatrix\n#endif\nvoid main(){ gl_Position=projectionMatrix*viewMatrix*(MM*vec4(position,1.)); }', {});
   const q1 = new T.Quaternion(), q2 = new T.Quaternion(), Y = new T.Vector3(0, 1, 0), ax = new T.Vector3();
   const place = (mesh, x, y, z, yaw, tilt, dir, s) => {
     q1.setFromAxisAngle(Y, yaw); ax.set(cos(dir || 0), 0, sin(dir || 0)); q2.setFromAxisAngle(ax, tilt || 0);
-    mesh.quaternion.copy(q2).multiply(q1); mesh.position.set(x, y, z); mesh.scale.setScalar(s || 1); mesh.updateMatrixWorld(); mesh.matrixAutoUpdate = false; mesh.matrixWorldAutoUpdate = false;
+    mesh.quaternion.copy(q2).multiply(q1); mesh.position.set(x, y, z); mesh.scale.setScalar(s || 1); mesh.updateMatrix(); mesh.matrixWorld.copy(mesh.matrix); mesh.matrixAutoUpdate = false; mesh.matrixWorldAutoUpdate = false;
   };
   const mats = {}; Ruins.eyes = { value: .06 };
   const baseOff = { column: 0, broken: 0, fallen: 1.6, rubble: .4, colossus: 4, hand: 2 };
-  let seed = 0;
-  for (const p of wd.props) {
-    const key = p.type + (seed++ % 3), sc = p.type === 'colossus' ? 1.15 : p.type === 'rubble' ? .55 : .8;
-    const m = new T.Mesh(geos[p.type], mats[key] || (mats[key] = stoneMat({ scale: sc, seed: (seed % 3) * .37 + p.type.length * .1, glow: p.type === 'colossus' ? 4 : 0, lit: p.type === 'colossus' ? Ruins.eyes : null })));
-    let tilt = p.tilt, dir = p.tiltDir, y = p.y + (baseOff[p.type] || 0) * p.scale;
-    if (p.type === 'fallen') {                               // 躺著的柱子順著沙面的坡
-      const c = cos(p.yaw), s = -sin(p.yaw), L = 13 * p.scale, a = H(p.x + c * L, p.z + s * L), b = H(p.x - c * L, p.z - s * L);
-      tilt = Math.atan2(a - b, 2 * L); dir = Math.atan2(c, -s); y = (a + b) / 2 + .9 * p.scale;
+  const putProps = () => {
+    for (const o of list) { scene.remove(o.m); G.shadows.drop(o.m, 1); } list.length = 0; let seed = 0;
+    for (const p of wd.props) {
+      const key = p.type + (seed++ % 3), sc = p.type === 'colossus' ? 1.15 : p.type === 'rubble' ? .55 : .8;
+      const m = new T.Mesh(geos[p.type], mats[key] || (mats[key] = stoneMat({ scale: sc, seed: (seed % 3) * .37 + p.type.length * .1, glow: p.type === 'colossus' ? 4 : 0, lit: p.type === 'colossus' ? Ruins.eyes : null })));
+      let tilt = p.tilt, dir = p.tiltDir, y = p.y + (baseOff[p.type] || 0) * p.scale;
+      if (p.type === 'fallen') {                               // 躺著的柱子順著沙面的坡
+        const c = cos(p.yaw), s = -sin(p.yaw), L = 13 * p.scale, a = H(p.x + c * L, p.z + s * L), b = H(p.x - c * L, p.z - s * L);
+        tilt = Math.atan2(a - b, 2 * L); dir = Math.atan2(c, -s); y = (a + b) / 2 + .9 * p.scale;
+      }
+      place(m, p.x, y, p.z, p.yaw, tilt, dir, p.scale);
+      m.userData.depthMat = depth; scene.add(m); G.shadows.add(m, 1); list.push({ m, z: p.z, far: p.type === 'colossus' ? 2600 : p.type === 'rubble' ? 700 : 1900 });
     }
-    place(m, p.x, y, p.z, p.yaw, tilt, dir, p.scale);
-    m.userData.depthMat = depth; scene.add(m); G.shadows.add(m, 1); list.push({ m, z: p.z, far: p.type === 'colossus' ? 2600 : p.type === 'rubble' ? 700 : 1900 });
-  }
+  };
   /* 拱門：近的用細網格、遠的用粗的 */
   Ruins.gates = wd.gates.map((g, i) => {
     const lit = { value: .22 }, flash = { value: 0 }, mat = stoneMat({ scale: 1, seed: i * .29, lit, flash, glow: 1 });
-    const y = Math.min(H(g.x + cos(g.yaw) * 28, g.z + sin(g.yaw) * 28), H(g.x - cos(g.yaw) * 28, g.z - sin(g.yaw) * 28), H(g.x, g.z)) - 2.0;
     const a = new T.Mesh(geos['gate' + (i % 2)], mat), b = new T.Mesh(geos.gateFar, mat);
-    for (const m of [a, b]) { place(m, g.x, y, g.z, -g.yaw + (i % 4 > 1 ? PI : 0), .012 * ((i * 7) % 5 - 2), i, 1); m.userData.depthMat = depth; scene.add(m); }
+    for (const m of [a, b]) { m.userData.depthMat = depth; scene.add(m); }
     G.shadows.add(a, 1);
-    return { a, b, lit, flash, x: g.x, y, z: g.z, yaw: g.yaw, target: .22 };
+    return { a, b, lit, flash, x: 0, y: 0, z: 0, target: .22 };
+  });
+  const putGates = () => wd.gates.forEach((g, i) => {
+    const o = Ruins.gates[i]; o.x = g.x; o.z = g.z; o.y = Math.min(H(g.x + cos(g.yaw) * 28, g.z + sin(g.yaw) * 28), H(g.x - cos(g.yaw) * 28, g.z - sin(g.yaw) * 28), H(g.x, g.z)) - 2.0;
+    for (const m of [o.a, o.b]) place(m, g.x, o.y, g.z, -g.yaw + (i % 4 > 1 ? PI : 0), .012 * ((i * 7) % 5 - 2), i, 1);
   });
   /* 日輪：外圈 36 節、內圈 24 節（會轉） */
   const ringLit = Ruins.ringLit = { value: .5 }, ringFlash = Ruins.ringFlash = { value: 0 };
-  const ring = Ruins.ring = new T.Group(); const cx = wd.ring.x, cz = wd.ring.z, cy = Ruins.ringY = wd.ring.y;
-  ring.position.set(cx, cy, cz); ring.rotation.y = -wd.ring.yaw; scene.add(ring);
+  const ring = Ruins.ring = new T.Group(); scene.add(ring);
   const rmat = glow => stoneMat({ scale: 4, seed: .5, lit: ringLit, flash: ringFlash, far: true, glow }), rm = rmat(2), rmIn = rmat(3);
   const inst = (geo, n, R, skip, rm) => {
     const m = new T.InstancedMesh(geo, rm, n), M = new T.Matrix4(), t = new T.Matrix4(); let k = 0;
@@ -175,7 +179,7 @@ Ruins.build = function (scene, geos, wd) {
     m.count = k; m.frustumCulled = false; return m;
   };
   const near = inst(geos.seg, 36, 300, i => i === 5, rm), far = inst(geos.segFar, 36, 300, i => i === 5, rm), inr = Ruins.inner = inst(geos.inner, 24, 214, i => i === 21 || i === 20 || i === 9, rmIn);
-  ring.add(near, far, inr); ring.updateMatrixWorld(true);
+  ring.add(near, far, inr);
   near.userData.depthMat = depth; G.shadows.add(near, 1);
   Ruins.spin = 0;
 
@@ -189,6 +193,14 @@ Ruins.build = function (scene, geos, wd) {
   });
   const f = new T.Vector3(), r = new T.Vector3(), u = new T.Vector3(), M = new T.Matrix4(), p0 = new T.Vector3(), p1 = new T.Vector3();
 
+  /* 換一張圖：石頭重擺，拱門、日輪、沙鰩搬過去。造型和材質沿用，不用重新編譯 */
+  Ruins.arrange = function (next) {
+    wd = next; putProps(); putGates();
+    ring.position.set(wd.ring.x, Ruins.ringY = wd.ring.y, wd.ring.z); ring.rotation.y = -wd.ring.yaw; ring.updateMatrixWorld(true);
+    for (const o of mm) { o.on = false; o.wasIn = true; o.m.visible = false; }
+  };
+  Ruins.arrange(wd);
+
   /* cam 鏡頭位置；rider {x,z,s}；splash(x,y,z,力道) 鑽進鑽出沙面時噴沙 */
   Ruins.moving = () => mm.some(o => o.m.visible);                // 有會動的東西要投影
   Ruins.update = function (dt, cam, rider, splash) {
@@ -200,7 +212,7 @@ Ruins.build = function (scene, geos, wd) {
     }
     // 從巨像跟前滑過，它的眼睛會亮起來
     { const m = (wd.gates[1].s + wd.gates[2].s) / 2, k = Math.max(0, 1 - Math.abs(rider.s - m + 25) / 150); Ruins.eyes.value += (.06 + 1.5 * Math.min(1, k * 1.7) - Ruins.eyes.value) * (1 - Math.exp(-dt * 1.6)); }
-    const rd = Math.abs(cz - cam.z); near.visible = rd < 1500; far.visible = !near.visible;
+    const rd = Math.abs(wd.ring.z - cam.z); near.visible = rd < 1500; far.visible = !near.visible;
     ringFlash.value *= Math.exp(-dt * .5); inr.matrix.makeRotationZ(Ruins.spin); inr.matrixAutoUpdate = false; inr.matrixWorld.multiplyMatrices(ring.matrixWorld, inr.matrix);
     // 沙鰩：沿著路線陪跑，一下躍出沙面、一下鑽回去
     const inZone = rider.s > wd.gates[2].s + 40 && rider.s < wd.gates[3].s + 60;

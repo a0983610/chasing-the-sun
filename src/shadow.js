@@ -29,6 +29,7 @@ G.buildShadows = function (renderer, scene) {
   const S = G.shadows = {
     maps,
     add(mesh, which) { mesh.layers.enable(which + 1); maps[which].casters.push(mesh); },
+    drop(mesh, which) { const c = maps[which].casters, i = c.indexOf(mesh); if (i >= 0) c.splice(i, 1); },
     update(which, center) {
       const m = maps[which], low = G.sunElev < -0.6;
       U.uShadowOn.value.setComponent(which, low ? 0 : 1);

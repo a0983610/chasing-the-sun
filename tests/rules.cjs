@@ -1,8 +1,8 @@
-// 規則測試（M1～M10）：純 node，不開瀏覽器。跑法：node tests/rules.cjs
+// 規則測試（M1～M11）：純 node，不開瀏覽器。跑法：node tests/rules.cjs
 // 地形用簡單的函式代替真的沙丘；手感的數字從 rules.js 的 K 讀，不寫死。案例說明見 e2e測試.md
 'use strict';
 const path = require('path');
-const R = require(process.env.RULES || path.join(__dirname, '../src/rules.js')), K = R.K;
+const R = require(process.env.RULES || path.join(__dirname, '../src/rules.js')), K = R.K, W = require(process.env.WORLD || path.join(__dirname, '../src/world.js'));
 const results = [];
 function test(id, name, fn) {
   try { const note = fn(); results.push([id, true]); console.log(`✔ ${id} ${name}${note ? '　' + note : ''}`); }
@@ -80,6 +80,18 @@ test('M10', '高速撞柱子：彈開、掉速、繼續滑', () => {
     ok(ev.some(e => e.type === 'hit'), `x=${x} 沒撞到`); ok(!inside, `x=${x} 穿進柱子裡`); ok(after < before * .8, `x=${x} 沒掉速：${f1(before)} → ${f1(after)}`); ok(w.z < -40, `x=${x} 卡住了，停在 z=${f1(w.z)}`);
   }
   const over = world(flat, { z: 40, v: 40, cyl: [{ x: 0, z: 0, r: 3, top: -1 }] }), ev = run(over, 2, {}); ok(!ev.some(e => e.type === 'hit'), '從柱子上面飛過也算撞到');
+});
+
+test('M11', '換一張圖：同號碼一模一樣，不同號碼真的不同，每張都走得完', () => {
+  const dune = (x, z) => 15 * Math.sin(z / 31 + 1.8 * Math.sin(x / 97)) + 9 * Math.sin(x / 53 + z / 87) + 8 * Math.sin(x / 311 + 1) * Math.sin(z / 270), N = 30;
+  const flat = o => JSON.stringify([o.startX, o.startZ, o.gates, o.props, o.orbs, o.ring, o.rest]), maps = Array.from({ length: N }, (_, i) => W.make(dune, i + 1)); ok(flat(W.make(dune, 5)) === flat(maps[4]), '同一個號碼擺出來不一樣');
+  // 路線的彎法：離起點的左右距離，每兩張都要差得出來
+  const lane = m => { const a = []; for (let s = 0; s <= m.len; s += 100) a.push(m.center(m.startZ - s) - m.startX); return a; }, L = maps.map(lane), gap = (a, b) => Math.sqrt(a.reduce((t, v, i) => t + (v - b[i]) ** 2, 0) / a.length), D = []; for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) D.push(gap(L[i], L[j])); D.sort((a, b) => a - b); ok(D[D.length >> 1] > 60, `路線幾乎都一樣，一般只差 ${f1(D[D.length >> 1])} 公尺`);
+  ok(new Set(maps.map(m => m.startX + ',' + m.startZ)).size > N * .7, '起點大多一樣');
+  let late = 0; for (const m of maps) {
+    ok(m.gates.length === 7 && m.gates.every((g, i) => !i || g.z < m.gates[i - 1].z - 400), `${m.seed} 號：拱門數量或順序不對`); ok(m.orbs.length > 200 && m.orbs.length <= 1024, `${m.seed} 號：光有 ${m.orbs.length} 顆`); for (let s = 0; s < m.len; s += 20) ok(Math.abs(m.dirAt(m.startZ - s)) < .5, `${m.seed} 號：${s} 公尺處彎得太急`);
+    const w = R.create({ height: dune, cyl: m.cyl, center: m.center, gates: m.gates.map(g => Object.assign({}, g)), orbs: m.orbs.map(o => ({ x: o.x, y: o.y, z: o.z })), endZ: m.endZ, x: m.startX, z: m.startZ }), mem = {}; R.start(w, 9); while (w.state === 'run' && w.time < 400) { R.advance(w, 1 / 60, R.autopilot(w, mem)); w.events.length = 0; } ok(w.state === 'arrive', `${m.seed} 號走不完：${w.state}，${f1(m.startZ - w.z)} 公尺`); late = Math.max(late, w.time);
+  } return `${N} 張都抵達，最慢 ${late.toFixed(0)} 秒；路線一般差 ${D[D.length >> 1].toFixed(0)} 公尺`;
 });
 
 const bad = results.filter(r => !r[1]).length;

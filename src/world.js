@@ -24,24 +24,35 @@ const STORM = [3330, 3560, 4230, 4430];           // 沙暴：開始、最濃、
 const stormAt = s => smooth(STORM[0], STORM[1], s) * (1 - smooth(STORM[2], STORM[3], s));
 const stageAt = s => { let k = 0; for (let i = 0; i < STAGES.length; i++) if (s >= STAGES[i].s) k = i; return k; };
 
+const SPAN = 2048;                                // 沙丘每隔幾公尺重複一次（高度圖的大小）
 function make(height, seed) {
-  const R = rng(seed || 7);
-  /* 起點：附近最適合當海報的稜線——站得高、前面一大片往下 */
-  let best = -1e9, X0 = 0, Z0 = 0;
-  for (let z = -260; z <= 260; z += 4) for (let x = -260; x <= 260; x += 4) {
+  seed = seed || 7; const R = rng(seed);
+  /* 每張圖從沙海的不同地方出發、走不同的彎，一路上遇到的就是另一片沙丘，不用重新烘焙（見 開發筆記 D020） */
+  const CX = Math.round((R() - .5) * SPAN), CZ = Math.round((R() - .5) * SPAN);
+  const ra = 36 * PI / 180, RD = 580, ringAz = atan2(sin(ra) * RD, LEN + 125 + cos(ra) * RD);      // 太陽在前方偏右 36 度；從起點看，日輪在哪個方向
+  /* 站在這裡往那個方向看，沙丘最高擋到多高（高度除以距離） */
+  const block = (x, z, az, far) => { const y = height(x, z) + 1; let m = -1; for (let d = 6; d < far; d += max(3, d * .04)) m = max(m, (height(x + sin(az) * d, z - cos(az) * d) - y) / d); return m; };
+  const hidden = (x, z) => max(block(x, z, ra, 400) - .05, 0) * 400 + max(block(x, z, ringAz, 2000) - .012, 0) * 800;      // 太陽和日輪被擋住就扣分
+  /* 起點：附近最適合當海報的稜線——站得高、前面一大片往下，而且看得到太陽和遠方的日輪 */
+  let best = -1e9, X0 = CX, Z0 = CZ;
+  for (let z = CZ - 260; z <= CZ + 260; z += 4) for (let x = CX - 260; x <= CX + 260; x += 4) {
     const h = height(x, z);
     const drop = h - height(x, z - 42), back = h - height(x, z + 16), far = h - height(x, z - 110), side = abs(height(x + 14, z) - height(x - 14, z));
-    const v = h * .5 + min(drop, 18) * 1.6 + min(far, 24) * .5 - abs(back - 2) * 1.2 - side * .5;
+    let v = h * .5 + min(drop, 18) * 1.6 + min(far, 24) * .5 - abs(back - 2) * 1.2 - side * .5;
+    if (v > best) v -= hidden(x, z);              // 比較花時間，有機會贏的才算
     if (v > best) { best = v; X0 = x; Z0 = z; }
   }
   // 站到稜線上
-  { let bh = -1e9, bz = Z0; for (let z = Z0 - 10; z <= Z0 + 10; z += .5) { const h = height(X0, z); if (h > bh) { bh = h; bz = z; } } Z0 = bz; }
+  { let bh = -1e9, bz = Z0; for (let z = Z0 - 10; z <= Z0 + 10; z += .5) { const h = height(X0, z) - hidden(X0, z); if (h > bh) { bh = h; bz = z; } } Z0 = bz; }
 
+  let bendA, bendB;                                 // 大彎、小彎從哪裡開始
   const center = z => {
     const s = Z0 - z, w = smooth(60, 520, s) * (1 - smooth(5900, 6500, s));
-    return X0 + w * (150 * sin(s / 620 + .55) + 62 * sin(s / 263 + 2.1));
+    return X0 + w * (150 * sin(s / 620 + bendA) + 62 * sin(s / 263 + bendB));
   };
   const dirAt = z => atan2(center(z - 20) - center(z + 20), 40);               // 路線在這裡朝哪（yaw）
+  const steep = () => { let m = 0; for (let s = 0; s <= LEN; s += 20) m = max(m, abs(dirAt(Z0 - s))); return m; };
+  do { bendA = R() * PI * 2; bendB = R() * PI * 2; } while (steep() > .46);     // 頭尾收回中線時可能彎得太急，重抽
 
   /* 七道拱門：在預定位置前後找一塊平一點、高一點的地方 */
   const gates = [];
@@ -112,14 +123,14 @@ function make(height, seed) {
   }
   orbs.sort((a, b) => b.z - a.z);
   // 抵達後停下來的地方：終點再過去一點、往太陽那邊看出去最開闊的稜線
-  const ra = 36 * PI / 180, RD = 580; let rest = null, rv = -1e9;
+  let rest = null, rv = -1e9;
   for (let s = LEN + 60; s <= LEN + 190; s += 3) for (let l = -48; l <= 48; l += 4) {
     const x = X0 + l, z = Z0 - s, h = height(x, z); let m = -1; for (let d = 5; d < 330; d *= 1.25) m = max(m, (height(x + sin(ra) * d, z - cos(ra) * d) - h) / d);
     const flat = abs(height(x + 1.5, z) - height(x - 1.5, z)) + abs(height(x, z + 1.5) - height(x, z - 1.5)), v = h * .3 - max(m + .06, 0) * 160 - flat * 5 - abs(l) * .04; if (v > rv) { rv = v; rest = { x, z }; }
   }
   // 日輪：站在那裡往太陽的方向（前方偏右 36 度）看，太陽剛好在圓環中間
   const ring = { x: rest.x + sin(ra) * RD, z: rest.z - cos(ra) * RD, yaw: 27 * PI / 180, y: height(rest.x, rest.z) + 124 };
-  return { ring, rest, startX: X0, startZ: Z0, len: LEN, endZ: Z0 - LEN, center, dirAt, gates, props, cyl, orbs, path };
+  return { seed, ring, rest, startX: X0, startZ: Z0, len: LEN, endZ: Z0 - LEN, center, dirAt, gates, props, cyl, orbs, path };
 }
 return { make, LEN, STAGES, STORM, stormAt, stageAt, rng };
 });

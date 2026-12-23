@@ -24,7 +24,7 @@ async function boot() {
   scene = new T.Scene(); camera = new T.PerspectiveCamera(58, 1, .25, 16000);
   const meshes = G.meshAll(['colossus', 'body', 'gate0', 'gate1', 'hand', 'column', 'fallen', 'broken', 'gateFar', 'seg', 'inner', 'board', 'rubble', 'segFar'], v => progress('mesh', v));
   await nap(); await G.Terrain.bake(renderer, v => progress('bake', v)); H = G.Terrain.height;
-  wd = W.make(H, 7);
+  wd = W.make(H, pick());
   const geos = await meshes;
   G.buildShadows(renderer, scene); G.Terrain.build(scene); G.buildSky(scene); await nap(); progress('rest', .2);
   G.Rider.build(scene, geos); G.Ruins.build(scene, geos, wd); G.Fx.build(renderer, scene, wd); G.buildPost(renderer); progress('rest', .4); await nap(); Sound.prepare(); await nap();
@@ -165,16 +165,20 @@ function show(...ids) { letGo(); for (const i of ['title', 'hud', 'pause', 'phot
 function label() { $('mute').textContent = $('tMute').textContent = '聲音：' + (Sound.muted ? '關' : '開'); }
 const best = () => { try { return JSON.parse(localStorage.getItem('zhuri.best') || 'null'); } catch (e) { return null; } };
 
+/* 每次換一張圖：起點、沙丘、路線的彎法、遺跡都不同（見 開發筆記 D020）。網址加 ?map=號碼 就固定那一張，測試和截圖才能重現 */
+const fixed = +new URLSearchParams(location.search).get('map') || 0, pick = () => fixed || 1 + Math.floor(Math.random() * 999999);
+function newMap() { wd = W.make(H, pick()); G.Ruins.arrange(wd); G.Fx.arrange(wd); }
 function newWorld() {
   w = API.world = R.create({ height: H, cyl: wd.cyl, center: wd.center, gates: wd.gates.map(g => Object.assign({}, g)), orbs: wd.orbs.map(o => ({ x: o.x, y: o.y, z: o.z })), endZ: wd.endZ, x: wd.startX, z: wd.startZ });
   R.start(w, 0); G.Fx.resetOrbs(); G.Fx.clear(); G.Fx.resetBeacon(); G.Ruins.gates.forEach(g => { g.target = .22; g.lit.value = .22; g.flash.value = 0; }); G.Ruins.ringLit.value = .5; G.Ruins.ringFlash.value = 0; G.Ruins.spin = 0; S.spin = 0;
   Object.assign(S, { dir: null, stage: -1, endT: 0, slow: 1, hint: 0, shown: 1, steer: 0, crouch: 0, reset: true, flash: 0, sunRise: 0, gateT: 0 }); cam.cut = true;
 }
 function toTitle(first) {
-  newWorld(); mode = 'title'; S.t = 0; show('title'); label(); const b = best(); $('best').textContent = b ? `最佳：${fmt(b.time)}　光 ${b.got}` : ''; if (!first) Sound.play('click');
+  if (!first) newMap(); newWorld(); mode = 'title'; S.t = 0; show('title'); label(); const b = best(); $('best').textContent = b ? `最佳：${fmt(b.time)}　光 ${b.got}` : ''; if (!first) Sound.play('click');
 }
 function start() {
-  const still = mode === 'title'; newWorld(); if (still) S.reset = false;      // 從標題出發：人就站在原地，披風接著飄，不用重鋪（重鋪會頓一下）
+  // 從標題出發就是海報上那張圖；跑到一半「重新啟程」是同一張再來一次；看到結局之後再出發就換一張
+  const still = mode === 'title'; if (mode === 'arrive' || mode === 'night') newMap(); newWorld(); if (still) S.reset = false;      // 從標題出發：人就站在原地，披風接著飄，不用重鋪（重鋪會頓一下）
   mode = 'run'; R.start(w, 9); S.standT = 0; show('hud'); Sound.play('start'); cam.cut = false; cam.fromTitle = 1; canvas.focus();
 }
 function pause(on) { if (on) { mode = 'pause'; show('pause'); label(); } else { mode = 'run'; show('hud'); last = performance.now(); for (const k in key) key[k] = false; } }
