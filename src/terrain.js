@@ -74,9 +74,9 @@ void main(){
   gl_FragColor=vec4(mix(r,(s+h*4.)/(w+4.),uBlur),0.,0.,1.);
 }`;
 /* 坡度（轉成世界方向）、朝太陽那邊的地平線有多高、四周遮蔽 */
-const SHADE_FRAG = `
+const SHADE_FRAG = G.GLSL.height + `
 uniform sampler2D uH; uniform vec2 uSunT; uniform vec2 uRot;
-float H(vec2 uv){ return textureLod(uH,uv,0.).x; }
+float H(vec2 uv){ return heightAt(uH,uv,0.); }
 void main(){
   const float E=1./2048.; vec2 uv=vUv; float h=H(uv);
   float dx=(H(uv+vec2(E,0))-H(uv-vec2(E,0)))*.5, dy=(H(uv+vec2(0,E))-H(uv-vec2(0,E)))*.5;
@@ -124,20 +124,24 @@ Terrain.bake = async function (renderer, progress) {
     const a = G.WIND_AZ + azOff, w = rot(new T.Vector2(Math.sin(a), -Math.cos(a)));
     return new T.Vector2(Math.round(w.x * G.TILE / lam), Math.round(w.y * G.TILE / lam));
   };
-  const f32 = { type: T.FloatType, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping };
+  const soft = G.softLinear, near = soft ? { minFilter: T.NearestFilter, magFilter: T.NearestFilter } : {};      // 不會內插的顯示卡，濾鏡設成線性連原值都讀不到
+  const f32 = Object.assign({ type: T.FloatType, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping }, near);
+  // 手機一次算太久，系統會當成當機把畫面收走，切成一條一條做
+  const cuts = G.touch ? 8 : 1, sliced = async (mat, rt, a, b) => {
+    for (let i = 0; i < cuts; i++) { rt.scissorTest = cuts > 1; rt.scissor.set(0, SIZE / cuts * i, SIZE, SIZE / cuts); G.fsPass(renderer, mat, rt); await step(G.lerp(a, b, (i + 1) / cuts)); }
+    rt.scissorTest = false;
+  };
   let A = G.rt(SIZE, SIZE, f32), B = G.rt(SIZE, SIZE, f32);
-  G.fsPass(renderer, G.fsMat(HEIGHT_FRAG, { uK1: { value: kOf(0, 186) }, uK2: { value: kOf(0.55, 118) }, uK3: { value: kOf(-0.25, 37) } }), A);
-  await step(0.3);
+  await sliced(G.fsMat(HEIGHT_FRAG, { uK1: { value: kOf(0, 186) }, uK2: { value: kOf(0.55, 118) }, uK3: { value: kOf(-0.25, 37) } }), A, 0, 0.3);
   const relax = G.fsMat(RELAX_FRAG, { uH: { value: null }, uTalus: { value: 0.64 }, uBlur: { value: 0 } });
   const swap = () => { relax.uniforms.uH.value = A.texture; G.fsPass(renderer, relax, B); const t = A; A = B; B = t; };
-  for (let i = 0; i < 36; i++) swap();
+  for (let i = 0; i < 36; i++) { swap(); if (G.touch && i % 6 === 5) await step(0.3 + 0.2 * i / 36); }
   relax.uniforms.uBlur.value = 0.6; relax.uniforms.uTalus.value = 9;
   swap(); swap();
   await step(0.5);
   const shade = G.rt(SIZE, SIZE, { wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, anisotropy: 4 });
   const sunT = rot(G.sunAz);
-  G.fsPass(renderer, G.fsMat(SHADE_FRAG, { uH: { value: A.texture }, uSunT: { value: sunT }, uRot: { value: new T.Vector2(Math.cos(G.TILE_ROT), Math.sin(G.TILE_ROT)) } }), shade);
-  await step(0.7);
+  await sliced(G.fsMat(SHADE_FRAG, { uH: { value: A.texture }, uSunT: { value: sunT }, uRot: { value: new T.Vector2(Math.cos(G.TILE_ROT), Math.sin(G.TILE_ROT)) } }, { defines: G.softDefines() }), shade, 0.5, 0.7);
   // 讀回 CPU：物理和畫面用同一份高度
   const raw = new Float32Array(SIZE * SIZE * 4);
   renderer.readRenderTargetPixels(A, 0, 0, SIZE, SIZE, raw);
@@ -157,7 +161,7 @@ Terrain.bake = async function (renderer, progress) {
   }
   const ht = new T.DataTexture(h, SIZE, SIZE, T.RedFormat, T.FloatType);
   ht.mipmaps = mips; ht.generateMipmaps = false;
-  ht.minFilter = T.LinearMipmapLinearFilter; ht.magFilter = T.LinearFilter;
+  ht.minFilter = soft ? T.NearestMipmapNearestFilter : T.LinearMipmapLinearFilter; ht.magFilter = soft ? T.NearestFilter : T.LinearFilter;
   ht.wrapS = ht.wrapT = T.RepeatWrapping; ht.needsUpdate = true;
   Terrain.heightTex = ht;
   A.dispose(); B.dispose();
@@ -214,7 +218,7 @@ Terrain.build = function (scene) {
         float k=clamp((d-R*.72)/(R*.24),0.,1.);
         gp-=fract(gp*.5)*2.*k; w=aNode.xy+gp*cell;
         float lod=max(aNode.w-1.+k,0.);
-        float h=textureLod(uHeightTex,tileUV(w),lod).x;
+        float h=heightAt(uHeightTex,tileUV(w),lod);
         vP=vec3(w.x,h,w.y); vFC=fogColor(normalize(vP-uCam));      // 霧的顏色變化很慢，頂點算就夠
         gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
       }`,

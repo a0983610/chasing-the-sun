@@ -1,6 +1,6 @@
-// e2e 測試（E1～E12）：Playwright 用 file:// 開 index.html，按真的鍵盤滑鼠。跑法：node tests/e2e.cjs [E3 E9 …]
+// e2e 測試（E1～E19）：Playwright 用 file:// 開 index.html，按真的鍵盤滑鼠、用真的手指。跑法：node tests/e2e.cjs [E3 E9 …]
 // 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
-// 分四頁同時跑；速度不在這裡量（那是 perf.cjs，要單獨跑）
+// 電腦四頁同時跑，跑完再跑手機三頁；速度不在這裡量（那是 perf.cjs，要單獨跑）
 'use strict';
 const path = require('path'), fs = require('fs');
 const HTML = 'file:///' + (process.env.GAME || path.join(__dirname, '../index.html')).replace(/\\/g, '/');
@@ -25,10 +25,12 @@ async function test(id, name, fn) {
 const ok = (c, m) => { if (!c) { const e = new Error(m); e.expected = true; throw e; } };
 
 const problems = [];                                     // 每一頁的錯誤、對外連線都記在這裡，E1 最後一起看
-async function open(browser, tag) {
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 }, acceptDownloads: true })).newPage();
+const PHONE = { viewport: { width: 844, height: 390 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+async function open(browser, tag, ctx, init) {
+  const page = await (await browser.newContext(Object.assign({ viewport: { width: 1280, height: 720 }, acceptDownloads: true }, ctx))).newPage(); if (init) await page.addInitScript(init);
   page.on('pageerror', e => problems.push(`${tag} 錯誤：${e.message}`));
-  page.on('console', m => { if (m.type() === 'error' || (m.type() === 'warning' && /THREE|WebGL|shader/i.test(m.text()))) problems.push(`${tag} 主控台：${m.text().slice(0, 300)}`); });
+  page.on('console', m => { if (/CONTEXT_LOST|Context Lost/i.test(m.text())) return;      // E19 故意弄掉的
+    if (m.type() === 'error' || (m.type() === 'warning' && /THREE|WebGL|shader/i.test(m.text()))) problems.push(`${tag} 主控台：${m.text().slice(0, 300)}`); });
   page.on('request', r => { if (!/^(file|data|blob):/.test(r.url())) problems.push(`${tag} 對外連線：${r.url()}`); });
   await page.goto(HTML); await page.waitForFunction(() => window.ready, null, { timeout: 60000 }); return page;
 }
@@ -118,9 +120,8 @@ async function journey(p, ids) {
 }
 
 /* ---------- 第四頁：畫面對不對 ---------- */
-async function picture(p) {
-  await test('E5', '畫面上的沙面跟物理用的一樣高，人踩在沙上', async () => {
-    // 從深度圖還原每個像素在世界的位置，跟規則用的高度比；只留沙地，其他東西先藏起來
+/* 從深度圖還原每個像素在世界的位置，跟規則用的高度比；只留沙地，其他東西先藏起來（E5、E18） */
+async function sameGround(p) {
     const r = await p.evaluate(() => {
       const G = window.G, T = THREE, g = __game; g.manual = true; const q = new T.PlaneGeometry(2, 2), rt = new T.WebGLRenderTarget(320, 180, { type: T.FloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
       const mat = new T.ShaderMaterial({ uniforms: { d: { value: null } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D d;varying vec2 u;void main(){gl_FragColor=vec4(texture2D(d,u).r,u,1.);}', depthTest: false }), sc = new T.Scene(); sc.add(new T.Mesh(q, mat)); const oc = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), buf = new Float32Array(320 * 180 * 4), v = new T.Vector3(), near = [], far = [], foot = [];
@@ -133,7 +134,9 @@ async function picture(p) {
       g.input = null; g.manual = false; const st = a => { a.sort((x, y) => x - y); return { n: a.length, p99: a[Math.floor(a.length * .99)], max: a[a.length - 1] }; }; return { near: st(near), far: st(far), foot: st(foot) };
     });
     ok(r.near.n > 3000 && r.far.n > 1000 && r.foot.n > 60, '取到的點太少，等於沒測：' + JSON.stringify(r)); ok(r.near.p99 < .08, `40 公尺內差到 ${r.near.p99.toFixed(3)} 公尺`); ok(r.far.p99 < .5, `150 公尺內差到 ${r.far.p99.toFixed(2)} 公尺`); ok(r.foot.max < .02, `貼地時人離沙面 ${r.foot.max.toFixed(3)} 公尺`); return `40m 內 99% 差 ${(r.near.p99 * 100).toFixed(1)}cm、150m 內 ${(r.far.p99 * 100).toFixed(0)}cm（${r.near.n + r.far.n} 點）`;
-  });
+}
+async function picture(p) {
+  await test('E5', '畫面上的沙面跟物理用的一樣高，人踩在沙上', () => sameGround(p));
 
   await test('E11', '改視窗大小，畫面跟著填滿', async () => {
     await p.evaluate(() => __game.jump({ s: 300 })); const out = [];
@@ -161,12 +164,103 @@ async function picture(p) {
   });
 }
 
+/* ---------- 第五、六頁：手機，用真的觸控事件（Playwright 的 tap 只有一根手指，兩根要自己送） ---------- */
+async function phone(p, ids) {
+  const test2 = (id, ...a) => ids.includes(id) ? test(id, ...a) : null;
+  const cdp = await p.context().newCDPSession(p), T = (type, ...pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id: id || 0 })) });
+  const lift = pt => T('touchEnd', pt);                   // 只放開這一根；touchEnd 不帶點才是全部放開
+  const tap = async sel => { const b = await p.locator(sel).boundingBox(); ok(b, `找不到 ${sel}`); const x = b.x + b.width / 2, y = b.y + b.height / 2; await T('touchStart', [x, y]); await T('touchEnd'); };
+  const mode = (m, why) => until(p, m => __game.mode === m, m, 4000).catch(() => ok(false, why)), W = 844, H = 390, L = [170, 300, 1], R = [690, 310, 2];
+
+  await test2('E13', '手機：左手左右滑會轉向，沒有接反', async () => {
+    const go = async (pts, x) => {
+      await p.evaluate(() => { __game.manual = true; __game.jump({ s: 300, speed: 30 }); __game.step(1); const w = __game.world, c = __game.camera; window.__at = [w.x, w.z]; window.__right = [c.matrixWorld.elements[0], c.matrixWorld.elements[2]]; });
+      if (pts) { await T('touchStart', pts); await T('touchMove', [x, pts[1], pts[2]]); }
+      await p.evaluate(() => { const w = __game.world, t = w.time; window.__side = null; __game.onFrame = () => { if (__side === null && w.time >= t + 1) __side = (w.x - __at[0]) * __right[0] + (w.z - __at[1]) * __right[1]; }; __game.manual = false; });
+      await until(p, () => __side !== null); const r = await p.evaluate(() => { __game.onFrame = null; return __side; }); if (pts) await T('touchEnd'); return r;
+    };
+    const none = await go(), l = await go(L, L[0] - 90) - none, r = await go(L, L[0] + 90) - none, half = await go(L, L[0] + 27) - none, other = await go(R, R[0] - 90) - none;
+    ok(l < -2, `往左滑沒有往左：${l.toFixed(1)} 公尺`); ok(r > 2, `往右滑沒有往右：${r.toFixed(1)} 公尺`); ok(half > .5 && half < r * .8, `滑一半沒有轉得比較少：${half.toFixed(1)}／${r.toFixed(1)} 公尺`); ok(Math.abs(other) < Math.abs(l) * .5, `右手滑也會轉向：${other.toFixed(1)} 公尺`);
+    return `左 ${l.toFixed(0)}、右 ${r.toFixed(0)}、滑一半 ${half.toFixed(0)}`;
+  });
+
+  await test2('E14', '手機：兩根手指同時用，各放各的；疾走要存滿', async () => {
+    await p.evaluate(() => { __game.jump({ s: 300 }); }); const is = (steer, press, why) => until(p, ([s, r]) => (Math.abs(__game.world.steer) > .5) === s && __game.world.press === r, [steer, press], 3000).catch(() => ok(false, why)), L2 = [L[0] + 90, L[1], 1];
+    await is(false, false, '一開始就在轉或壓低'); await T('touchStart', L); await T('touchMove', L2); await is(true, false, '左手滑沒轉'); await T('touchStart', L2, R); await is(true, true, '左手還在，右手按下沒壓低'); await lift(R); await is(true, false, '放開右手後不對'); await T('touchStart', L2, R); await is(true, true, '右手再按沒反應'); await lift(L2); await is(false, true, '放開左手後不對'); await T('touchCancel'); await is(false, false, '系統把手指收走後還卡著');
+    const D = await p.locator('#dashBtn').boundingBox(), d = [D.x + D.width / 2, D.y + D.height / 2, 3], dash = () => p.evaluate(() => ({ dash: __game.world.dash, e: __game.world.energy }));
+    await p.evaluate(() => { __game.world.energy = .5; }); await T('touchStart', L); await T('touchMove', L2); await T('touchStart', L2, d); await lift(d); await play(p, .2); ok(!(await dash()).dash, '沒存滿也能疾走');
+    await p.evaluate(() => { __game.world.energy = 1; }); await T('touchStart', L2, d); await until(p, () => __game.world.dash > 0, null, 3000).catch(() => ok(false, '存滿了點疾走沒反應')); await is(true, false, '點疾走時左手的轉向斷掉，或變成壓低'); await T('touchEnd');
+  });
+
+  await test2('E15', '手機：從標題到結局都能用點的', async () => {
+    await p.evaluate(() => __game.toTitle()); await tap('#go'); await mode('run', '點啟程沒開始'); await until(p, () => document.fullscreenElement, null, 3000).catch(() => ok(false, '沒有進滿版')); await play(p, .5); await p.evaluate(() => document.exitFullscreen()); await mode('pause', '離開滿版（手機按返回）沒有暫停'); await tap('#resume'); await mode('run', '點繼續沒繼續'); await play(p, .3); await tap('#pauseBtn'); await mode('pause', '點暫停沒停'); await tap('#toPhoto'); await mode('photo', '進不了拍照');
+    const cam = () => p.evaluate(() => { const s = __game.photoState; return { a: s.a, d: s.d, at: s.at.toArray() }; }), a = await cam(); await T('touchStart', [400, 150, 1]); await T('touchMove', [500, 160, 1]); await T('touchEnd'); const b = await cam(); ok(Math.abs(b.a - a.a) > .2 && b.d === a.d, '單指沒有轉鏡頭');
+    await T('touchStart', [380, 180, 1], [460, 180, 2]); await T('touchMove', [330, 180, 1], [510, 180, 2]); await T('touchEnd'); const c = await cam(); ok(c.d < b.d * .7, `兩指張開沒有拉近：${b.d.toFixed(1)} → ${c.d.toFixed(1)}`); ok(Math.abs(c.a - b.a) < .01, '兩指縮放時鏡頭也跟著轉');
+    await T('touchStart', [380, 180, 1], [460, 180, 2]); await T('touchMove', [380, 120, 1], [460, 120, 2]); await T('touchEnd'); const e = await cam(); ok(Math.hypot(...e.at.map((v, i) => v - c.at[i])) > .1, '兩指一起滑沒有平移');
+    const s = await p.locator('#pSun').boundingBox(), y = s.y + s.height / 2; await T('touchStart', [s.x + s.width * .5, y]); await T('touchMove', [s.x + s.width * .2, y]); await T('touchMove', [s.x + 4, y]); await T('touchEnd'); await until(p, () => __game.photoState.sun < -5, null, 3000).catch(() => ok(false, '手指拉不動太陽的滑桿'));
+    await tap('#pExit'); await mode('pause', '離不開拍照'); await tap('#resume'); await mode('run', '點繼續沒繼續');
+    await p.evaluate(() => { __game.manual = true; __game.input = {}; __game.jump({ s: __game.wd.len - 20 }); __game.step(240); __game.input = null; __game.manual = false; }); await mode('arrive', '沒抵達'); const end = () => p.evaluate(() => document.getElementById('end').classList.contains('on')); ok(!await end(), '成績太早出現，測不到跳過'); await T('touchStart', [420, 150]); await T('touchEnd'); ok(await end(), '點畫面沒有跳過運鏡'); await p.waitForTimeout(100); await tap('#again'); await mode('run', '點再次啟程沒開始'); ok(await p.evaluate(() => __game.world.gate === 0), '再玩一次沒有從頭開始');
+  });
+  await p.evaluate(async () => { if (document.fullscreenElement) await document.exitFullscreen(); });      // 滿版時改不了視窗大小
+
+  await test2('E16', '手機：每一頁的字和按鈕都在畫面裡、不重疊、夠大', async () => {
+    const wrong = [], SIZE = [[844, 390], [667, 375], [740, 320], [390, 844], [360, 640]]; await p.evaluate(() => { __game.manual = true; });
+    for (const [w, h] of SIZE) {
+      await p.setViewportSize({ width: w, height: h }); await until(p, ([w, h]) => innerWidth === w && innerHeight === h, [w, h]);
+      for (const page of ['title', 'hud', 'pause', 'photo', 'end']) wrong.push(...await p.evaluate(async ([page, name]) => {
+        const $ = i => document.getElementById(i), g = __game; if (page === 'title') g.toTitle(); else g.jump({ s: 300 });
+        if (page === 'hud') { $('hint').innerHTML = '下坡時右手<b>按住</b>壓低，會越衝越快'; $('stage').innerHTML = '<small>Ⅰ</small>金色沙海'; } if (page === 'pause') g.pause(true); if (page === 'photo') g.photo(true);
+        if (page === 'end') { g.input = {}; g.jump({ s: g.wd.len - 20 }); g.step(300, 1 / 20); g.input = null; if (!$('end').classList.contains('on')) return [name + '：結局沒出現']; }
+        const box = [], bad = [], show = e => e.checkVisibility({ visibilityProperty: false }), lay = $(page), walk = document.createTreeWalker(lay, NodeFilter.SHOW_TEXT);
+        for (let n; n = walk.nextNode();) { if (!n.data.trim() || !show(n.parentElement)) continue; const r = document.createRange(); r.selectNodeContents(n); for (const q of r.getClientRects()) box.push([n.data.trim().slice(0, 8), q, n.parentElement]); }
+        for (const e of lay.querySelectorAll('button,input,.dial')) if (show(e)) { const q = e.getBoundingClientRect(); box.push([e.id || 'dial', q, e]); if (e.tagName === 'BUTTON' && (q.width < 44 || q.height < 40)) bad.push(`${name}：${e.id} 只有 ${q.width.toFixed(0)}×${q.height.toFixed(0)}，不好按`); }
+        for (const [t, q] of box) if (q.left < -1 || q.top < -1 || q.right > innerWidth + 1 || q.bottom > innerHeight + 1) bad.push(`${name}：「${t}」跑出畫面`);
+        for (let i = 0; i < box.length; i++) for (let j = i + 1; j < box.length; j++) { const [a, q, e] = box[i], [b, r, f] = box[j]; if (e.contains(f) || f.contains(e)) continue; if (Math.min(q.right, r.right) - Math.max(q.left, r.left) > 3 && Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top) > 3) bad.push(`${name}：「${a}」和「${b}」疊在一起`); }
+        if (box.length < 3) bad.push(name + '：只看到 ' + box.length + ' 樣東西，等於沒測'); return bad;
+      }, [page, `${w}×${h} ${page}`]));
+    }
+    await p.setViewportSize({ width: W, height: H }); await p.evaluate(() => { __game.manual = false; }); ok(!wrong.length, wrong.slice(0, 5).join('\n    ') + `（共 ${wrong.length} 條）`); return `${SIZE.length} 種尺寸 × 5 頁`;
+  });
+
+  await test2('E17', '手機：畫布照螢幕密度畫，轉方向跟著填滿，直拿左右不會太窄', async () => {
+    await p.evaluate(() => __game.jump({ s: 300 })); const out = [];
+    for (const [w, h] of [[390, 844], [844, 390]]) {
+      await p.setViewportSize({ width: w, height: h }); await until(p, w => document.getElementById('view').width === w * 2, w, 4000).catch(() => ok(false, `轉成 ${w}×${h} 後畫布不是兩倍寬`));
+      const r = await p.evaluate(() => { const c = document.getElementById('view'), b = c.getBoundingClientRect(), e = __game.camera.projectionMatrix.elements; return { fill: b.width === innerWidth && b.height === innerHeight && c.height === innerHeight * 2, asp: e[5] / e[0], wide: Math.atan(1 / e[0]) * 360 / Math.PI }; });
+      ok(r.fill, `${w}×${h} 沒填滿`); ok(Math.abs(r.asp - w / h) < .01, `${w}×${h} 比例不對：${r.asp.toFixed(2)}`); ok(r.wide > 38, `${w}×${h} 左右只看得到 ${r.wide.toFixed(0)} 度`); out.push(`${w}×${h} 左右 ${r.wide.toFixed(0)} 度`);
+    } return out.join('、');
+  });
+
+  await test2('E19', '手機：系統收走畫面後，看得到說明、可以重新載入', async () => {
+    await p.evaluate(() => { __game.jump({ s: 300 }); __game.renderer.getContext().getExtension('WEBGL_lose_context').loseContext(); }); await until(p, () => document.getElementById('lost').classList.contains('on')).catch(() => ok(false, '沒有出現說明'));
+    await p.waitForTimeout(500); await Promise.all([p.waitForNavigation(), tap('#reload')]); await p.waitForFunction(() => window.ready && __game.mode === 'title', null, { timeout: 60000 });
+  });
+}
+/* ---------- 第七頁：顯示卡不會幫浮點貼圖內插（多數手機），而且像某些 iPhone 一樣謊稱會 ---------- */
+const NO_LINEAR = () => { const f = WebGL2RenderingContext.prototype.getExtension; WebGL2RenderingContext.prototype.getExtension = function (n) { return n === 'OES_texture_float_linear' ? {} : f.call(this, n); }; };
+async function weakGpu(p) {
+  await test('E18', '手機：顯示卡不會內插時，沙丘的高度和明暗還是對的', async () => {
+    ok(await p.evaluate(() => G.softLinear), '沒認出這張顯示卡不會內插'); const note = await sameGround(p);
+    // 明暗：烘好的坡度和朝太陽的地平線，抽點跟 CPU 照同一條式子算的比
+    const r = await p.evaluate(() => {
+      const N = 40, K = 51, S = 2048, h = G.Terrain.data, rt = new THREE.WebGLRenderTarget(N, N, { type: THREE.FloatType }), out = new Float32Array(N * N * 4), rd = __game.renderer; G.fsPass(rd, G.fsMat(`uniform sampler2D t; void main(){ gl_FragColor=texelFetch(t,ivec2(gl_FragCoord.xy)*${K}+3,0); }`, { t: G.U.uShadeTex }), rt); rd.readRenderTargetPixels(rt, 0, 0, N, N, out); rd.setRenderTarget(null);
+      const c = Math.cos(G.TILE_ROT), s = Math.sin(G.TILE_ROT), v = G.sunAz, sx = c * v.x - s * v.y, sy = s * v.x + c * v.y, at = (x, y) => h[(y & 2047) * S + (x & 2047)], lin = (x, y) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j; return (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - g) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * g; }, slope = [], hor = [];
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = i * K + 3, y = j * K + 3, k = (j * N + i) * 4, dx = (at(x + 1, y) - at(x - 1, y)) / 2, dy = (at(x, y + 1) - at(x, y - 1)) / 2; slope.push(Math.hypot(out[k] - (c * dx + s * dy), out[k + 1] - (c * dy - s * dx))); let m = -1, d = 1.5; for (let q = 0; q < 90; q++) { m = Math.max(m, (lin(x + sx * d, y + sy * d) - at(x, y)) / d); d += .8 + d * .055; } hor.push(Math.abs(out[k + 2] - m)); }
+      const p99 = a => a.sort((x, y) => x - y)[Math.floor(a.length * .99)]; return { slope: p99(slope), hor: p99(hor) };
+    });
+    ok(r.slope < .02, `坡度差到 ${r.slope.toFixed(3)}`); ok(r.hor < .02, `影子的地平線差到 ${r.hor.toFixed(3)}`); return note;
+  });
+}
+
 (async () => {
   const t0 = Date.now(), browser = await loadPlaywright().chromium.launch({ args: ARGS });
   try {
     const need = (...ids) => !only.length || only.includes('E1') || ids.some(i => only.includes(i)), jobs = [];
     for (const [tag, fn, ids] of [['操作頁', controls, ['E2', 'E3', 'E4', 'E8', 'E10']], ['抵達頁', journey, ['E6']], ['天黑頁', journey, ['E7', 'E9']], ['畫面頁', picture, ['E5', 'E11', 'E12']]]) if (need(...ids)) jobs.push(open(browser, tag).then(async p => { await fn(p, ids); await p.context().close(); }));
     await Promise.all(jobs);
+    // 手機的等電腦的跑完才開，七頁一起跑顯示卡會擠到逾時
+    const small = []; for (const [tag, fn, ids, init] of [['手機操作頁', phone, ['E13', 'E14', 'E15']], ['手機版面頁', phone, ['E16', 'E17', 'E19']], ['手機顯卡頁', weakGpu, ['E18'], NO_LINEAR]]) if (need(...ids)) small.push(open(browser, tag, PHONE, init).then(async p => { await fn(p, ids); await p.context().close(); }));
+    await Promise.all(small); jobs.push(...small);
     await test('E1', 'file:// 開得起來，全程沒有錯誤、沒有對外連線', async () => { ok(!problems.length, problems.slice(0, 6).join('\n    ') + (problems.length > 6 ? `（共 ${problems.length} 條）` : '')); return `${jobs.length} 頁`; });
   } finally { await browser.close(); }
   const bad = results.filter(r => !r[1]).length; console.log(`\ne2e：${results.length - bad}／${results.length} 通過，共 ${((Date.now() - t0) / 1000).toFixed(0)} 秒`); process.exit(bad ? 1 : 0);

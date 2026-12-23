@@ -1,4 +1,4 @@
-// 效能測試（P1～P5）：真顯卡、1920×1080。跑法：node tests/perf.cjs
+// 效能測試（P1～P6）：真顯卡、1920×1080。跑法：node tests/perf.cjs
 // 一定要單獨跑，跑的時候電腦不要做別的事（編譯、掃毒都會讓數字變差，見 開發筆記 D015）。exit 0 通過、1 沒過、2 測試自己壞掉
 'use strict';
 const path = require('path');
@@ -44,7 +44,12 @@ let bad = 0; const say = (id, good, t) => { if (!good) bad++; console.log(`${goo
     await watch(1920, 1080); const up = await watch(2560, 1440), back = await watch(1920, 1080), flips = a => { let n = 0, d = 0; for (let i = 1; i < a.length; i++) { const s = Math.sign(a[i] - a[i - 1]); if (d && s !== d) n++; d = s; } return n; }, end = a => a[a.length - 1];
     say('P3', end(up) < up[0] - .03 && end(back) > back[0] + .03 && flips(up) < 3 && flips(back) < 3, `加重 ${up.join('→')}；變回來 ${back.join('→')}`);
     const mono = boot.bar.every((v, i) => !i || v >= boot.bar[i - 1]); say('P4', boot.ms < BOOT && mono && boot.bar.length > 8, `載入 ${(boot.ms / 1000).toFixed(1)} 秒，進度更新 ${boot.bar.length} 次${mono ? '' : '，但會倒退'}`);
-    say('P5', ...hitch);
+    say('P5', ...hitch); await p.context().close();
+
+    // P6：手機沒有顯示卡計時可用，只看每幀間隔。開一個這張顯示卡撐不住的大小，看會不會自己降、降完不會來回跳。真手機跑多快這裡量不到
+    const m = await (await b.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })).newPage(); m.on('pageerror', e => say('錯誤', false, e.message)); await m.goto(HTML); await m.waitForFunction(() => window.ready, null, { timeout: 60000 });
+    const ph = await m.evaluate(async () => { const q = __game.quality, a = [q.scale]; __game.auto = true; __game.keepOnBlur = true; __game.jump({ s: 1750 }); __game.onFrame = () => { if (q.scale !== a[a.length - 1]) a.push(q.scale); }; await new Promise(r => setTimeout(r, 6000)); __game.onFrame = null; return { a, touch: G.touch, gpu: q.gpu, lo: q.lo }; });
+    say('P6', ph.touch && !ph.gpu && end(ph.a) < ph.a[0] - .03 && end(ph.a) >= ph.lo && !flips(ph.a), `手機模式太重時自己降：${ph.a.join('→')}（最低 ${ph.lo}）`);
   } finally { await b.close(); }
   console.log(bad ? `\n效能：${bad} 條沒過` : '\n效能：全部通過'); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error('測試自己壞了：', e); process.exit(2); });

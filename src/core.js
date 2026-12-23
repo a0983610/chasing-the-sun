@@ -8,6 +8,7 @@
 const T = THREE;
 const DEG = Math.PI / 180;
 const G = window.G = {};
+G.touch = matchMedia('(pointer: coarse)').matches;      // 這台主要用手指操作（手機、平板）。有觸控螢幕的筆電不算，它的主力還是滑鼠
 
 /* ---------- 方位 ---------- */
 G.TILE = 2048;                       // 高度圖一塊幾公尺（四邊接得起來）
@@ -161,6 +162,18 @@ GLSL.tile = `
 vec2 tileUV(vec2 p){ return vec2(uTileRot.x*p.x-uTileRot.y*p.y, uTileRot.y*p.x+uTileRot.x*p.y)/2048.; }
 float duneShadow(float hor){ float w=.035+hor*.10; return smoothstep(hor-w,hor+w,uSunTan+.012); }
 `;
+/* 讀高度圖（32 位元浮點）。手機的顯示卡多半不會幫這種貼圖內插，讀出來全是 0，沙丘會整片變平，就自己內插（見 開發筆記 D018） */
+GLSL.height = `
+#ifdef SOFT_LINEAR
+float heightTexel(sampler2D m,vec2 uv,int l){
+  ivec2 n=textureSize(m,l); vec2 p=fract(uv)*vec2(n)-.5, i=floor(p), f=p-i; ivec2 a=ivec2(i), b=(a+1)&(n-1); a&=n-1;
+  return mix(mix(texelFetch(m,a,l).x,texelFetch(m,ivec2(b.x,a.y),l).x,f.x),mix(texelFetch(m,ivec2(a.x,b.y),l).x,texelFetch(m,b,l).x,f.x),f.y);
+}
+float heightAt(sampler2D m,vec2 uv,float lod){ int l=int(lod); float f=lod-float(l), h=heightTexel(m,uv,l); return f>0.?mix(h,heightTexel(m,uv,l+1),f):h; }
+#else
+float heightAt(sampler2D m,vec2 uv,float lod){ return textureLod(m,uv,lod).x; }
+#endif
+`;
 /* 兩張影子：0 管旅人附近，1 管遺跡 */
 GLSL.shadow = `
 uniform highp sampler2DShadow uShadow0, uShadow1;
@@ -183,11 +196,12 @@ float propShadow(vec3 p){
   return s;
 }
 `;
-G.common = GLSL.uniforms + GLSL.hash + GLSL.atmos + GLSL.tile + GLSL.shadow;
+G.common = GLSL.uniforms + GLSL.hash + GLSL.atmos + GLSL.tile + GLSL.height + GLSL.shadow;
 
 /* 材質：把共用 uniform 和 GLSL 都接上 */
 G.mat = function (o) {
   const m = new T.ShaderMaterial(Object.assign({}, o, {
+    defines: Object.assign({}, o.defines, G.softDefines()),
     uniforms: Object.assign({}, U, o.uniforms || {}),
     vertexShader: G.common + o.vertexShader,
     fragmentShader: G.common + o.fragmentShader,
@@ -220,6 +234,16 @@ G.rt = function (w, h, o) {
     type: T.HalfFloatType, format: T.RGBAFormat, minFilter: T.LinearFilter, magFilter: T.LinearFilter,
     depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
   }, o || {}));
+};
+/* 這台的顯示卡會不會幫浮點貼圖內插。只問有沒有支援不夠：有的 iPhone 說有、實際沒做，所以拿 0 和 1 的中間點真的讀一次，要讀到 0.5 */
+G.softLinear = false;
+G.softDefines = () => G.softLinear ? { SOFT_LINEAR: 1 } : {};
+G.probe = function (renderer) {
+  G.softLinear = true; if (!renderer.getContext().getExtension('OES_texture_float_linear')) return;
+  const t = new T.DataTexture(new Float32Array([0, 1]), 2, 1, T.RedFormat, T.FloatType), r = G.rt(1, 1, { type: T.UnsignedByteType }), m = G.fsMat('uniform sampler2D t; void main(){ gl_FragColor=vec4(textureLod(t,vec2(.5),0.).x); }', { t: { value: t } }), px = new Uint8Array(4);
+  t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true;
+  G.fsPass(renderer, m, r); renderer.readRenderTargetPixels(r, 0, 0, 1, 1, px); renderer.setRenderTarget(null); t.dispose(); r.dispose(); m.dispose();
+  G.softLinear = Math.abs(px[0] - 128) > 20;
 };
 G.setSun(14);
 })();

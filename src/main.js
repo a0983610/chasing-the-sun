@@ -20,6 +20,7 @@ async function boot() {
   renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false });
   if (!renderer.getContext().getExtension('EXT_color_buffer_float')) throw new Error('這張顯示卡不支援浮點畫布');
   renderer.setPixelRatio(1); renderer.toneMapping = T.NoToneMapping; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.info.autoReset = false;
+  G.probe(renderer);
   scene = new T.Scene(); camera = new T.PerspectiveCamera(58, 1, .25, 16000);
   const meshes = G.meshAll(['colossus', 'body', 'gate0', 'gate1', 'hand', 'column', 'fallen', 'broken', 'gateFar', 'seg', 'inner', 'board', 'rubble', 'segFar'], v => progress('mesh', v));
   await nap(); await G.Terrain.bake(renderer, v => progress('bake', v)); H = G.Terrain.height;
@@ -38,11 +39,17 @@ async function boot() {
 }
 
 /* ---------- 視窗大小與自動解析度 ---------- */
-const guess = () => Math.round(G.clamp(.68 * Math.sqrt(2073600 / (innerWidth * innerHeight)), .5, 1) * 50) / 50;      // UHD 770 在 1080p 大約撐得住 0.68（見 開發筆記 D015）
-const auto = { scale: guess(), lo: .5, hi: 1, lock: false, gpu: 0, dt: 16.7, wait: 1.5, good: 0, cap: 1 };
-function resize() { const a = innerWidth, b = innerHeight; renderer.setSize(a, b, false); camera.aspect = a / b; camera.updateProjectionMatrix(); G.post.resize(a, b, auto.scale); }
+/* 畫布幾個像素。手機螢幕很密，照 CSS 的大小畫會糊；超過兩倍看不出差別，只會變慢 */
+const dense = () => G.touch ? min(devicePixelRatio || 1, 2) : 1, size = () => [Math.round(innerWidth * dense()), Math.round(innerHeight * dense())];
+const guess = () => { const [a, b] = size(); return Math.round(G.clamp((G.touch ? .5 : .68) * Math.sqrt(2073600 / (a * b)), .5, 1) * 50) / 50; };      // UHD 770 在 1080p 大約撐得住 0.68（見 開發筆記 D015）；手機先保守一點，撐得住會自己升
+const auto = { scale: guess(), lo: G.touch ? .4 : .5, hi: 1, lock: false, gpu: 0, dt: 16.7, wait: 1.5, good: 0, cap: 1 };
+function resize() {
+  const [a, b] = size(); renderer.setSize(a, b, false); camera.aspect = a / b;
+  camera.zoom = a < b ? Math.pow(a / b, .55) : 1;            // 直的畫面：上下看多一點，左右才不會窄到看不見下一座沙丘
+  camera.updateProjectionMatrix(); G.post.resize(a, b, auto.scale);
+}
 /* 顯卡實際花多久：有計時擴充就用，沒有就看每幀間隔 */
-let tq = null, tExt = null, tBusy = [];
+let tq = null, tExt = G.touch ? false : null, tBusy = [];         // 計時的目標毫秒數是照電腦調的，手機看每幀間隔就好
 function gpuBegin() { const gl = renderer.getContext(); if (tExt === null) tExt = gl.getExtension('EXT_disjoint_timer_query_webgl2') || false; if (!tExt || tBusy.length > 3) return; tq = gl.createQuery(); gl.beginQuery(tExt.TIME_ELAPSED_EXT, tq); }
 function gpuEnd() {
   const gl = renderer.getContext(); if (tq) { gl.endQuery(tExt.TIME_ELAPSED_EXT); tBusy.push(tq); tq = null; }
@@ -55,9 +62,9 @@ function autoScale(dt) {
   if (tExt && auto.gpu) {
     // 花費＝固定的一份＋跟像素數成正比的一份，直接算出該用多少，不用上上下下試。目標 12.2 毫秒，瀏覽器自己合成畫面還要一點
     const want = s * Math.sqrt((12.2 - 3.5) / max(auto.gpu - 3.5, 1)); if (want < s - .02) s = max(want, s * .85); else if (want > s + .04) s += min((want - s) * .6, .08);
-  } else if (auto.dt > 19.5) { s *= .93; auto.good = 0; auto.cap = auto.scale - .03; } else if (auto.dt < 17.4 && ++auto.good > 240) { s = min(s + .03, auto.cap); auto.good = 0; }
+  } else if (auto.dt > 19.5) { s *= G.touch ? G.clamp(17 / auto.dt, .8, .93) : .93; auto.good = 0; auto.cap = auto.scale - .03; } else if (auto.dt < 17.4 && ++auto.good > 240) { s = min(s + .03, auto.cap); auto.good = 0; }
   s = Math.round(G.clamp(s, auto.lo, auto.hi) * 50) / 50;
-  if (abs(s - auto.scale) > .015) { auto.gpu *= (3.5 + (auto.gpu - 3.5) * s * s / (auto.scale * auto.scale)) / max(auto.gpu, .1); auto.scale = s; auto.wait = 1; G.post.resize(innerWidth, innerHeight, s); }
+  if (abs(s - auto.scale) > .015) { auto.gpu *= (3.5 + (auto.gpu - 3.5) * s * s / (auto.scale * auto.scale)) / max(auto.gpu, .1); auto.scale = s; auto.wait = 1; G.post.resize(...size(), s); }
 }
 
 /* ---------- 輸入 ---------- */
@@ -66,7 +73,7 @@ let wantDash = false;
 const isDown = c => !!key[c];
 addEventListener('keydown', e => {
   if (e.repeat) { if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); return; }
-  key[e.code] = true; Sound.unlock();
+  key[e.code] = true; Sound.unlock(); touchUI(false);
   if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) mouse.on = false, mouse.travel = 0;
   if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.code)) e.preventDefault();
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') wantDash = true;
@@ -80,22 +87,73 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { key[e.code] = false; });
 addEventListener('blur', () => { for (const k in key) key[k] = false; mouse.down = false; if (mode === 'run' && !API.manual && !API.keepOnBlur) pause(true); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run' && !API.manual) pause(true); last = performance.now(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run' && !API.manual) pause(true); last = performance.now(); if (G.touch) Sound.suspend(document.hidden); });      // 手機切到別的 App 還會繼續出聲，要自己停
 addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch') { touchMove(e); return; } if (e.movementX || e.movementY) touchUI(false);
   mouse.x = e.clientX / innerWidth * 2 - 1; mouse.travel += abs(e.movementX) + abs(e.movementY); if (mouse.travel > 60) mouse.on = true;
   if (mode === 'photo' && ph.drag) {
-    if (ph.drag === 2) { const s = ph.d * .0016; ph.at.addScaledVector(new V3().setFromMatrixColumn(camera.matrixWorld, 0), -e.movementX * s).addScaledVector(new V3().setFromMatrixColumn(camera.matrixWorld, 1), e.movementY * s); }
-    else { ph.a -= e.movementX * .005; ph.e = G.clamp(ph.e + e.movementY * .004, -1.2, 1.45); }
+    if (ph.drag === 2) slide(e.movementX, e.movementY, ph.d * .0016); else orbit(e.movementX, e.movementY);
   }
 });
-addEventListener('pointerdown', e => { Sound.unlock(); if (e.target !== canvas) return; if (mode === 'photo') { ph.drag = e.button === 2 ? 2 : 1; return; } if (e.button === 0) mouse.down = true; if (e.button === 2 && mode === 'run') wantDash = true; });
-addEventListener('pointerup', () => { mouse.down = false; ph.drag = 0; });
+/* 拍照的鏡頭：轉、平移（每個像素幾公尺）、遠近 */
+const orbit = (dx, dy) => { ph.a -= dx * .005; ph.e = G.clamp(ph.e + dy * .004, -1.2, 1.45); };
+const slide = (dx, dy, s) => { ph.at.addScaledVector(new V3().setFromMatrixColumn(camera.matrixWorld, 0), -dx * s).addScaledVector(new V3().setFromMatrixColumn(camera.matrixWorld, 1), dy * s); };
+const dolly = k => { ph.d = G.clamp(ph.d * k, 1.1, 400); };
+addEventListener('pointerdown', e => { Sound.unlock(); if (e.pointerType === 'touch') { touchUI(true); touchDown(e); return; } touchUI(false); if (e.target !== canvas) return; if (mode === 'photo') { ph.drag = e.button === 2 ? 2 : 1; return; } if (e.button === 0) mouse.down = true; if (e.button === 2 && mode === 'run') wantDash = true; });
+addEventListener('pointerup', e => { if (e.pointerType === 'touch') { Sound.unlock(); touchUp(e); return; } mouse.down = false; ph.drag = 0; });      // 手指要等放開，瀏覽器才肯出聲
+addEventListener('pointercancel', e => touchUp(e));
+addEventListener('click', () => Sound.unlock());
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('wheel', e => { if (mode === 'photo') ph.d = G.clamp(ph.d * exp(e.deltaY * .001), 1.1, 400); }, { passive: true });
+addEventListener('wheel', e => { if (mode === 'photo') dolly(exp(e.deltaY * .001)); }, { passive: true });
+
+/* ---------- 觸控：左半邊左右滑＝轉向，右半邊按住＝壓低，兩根拇指同時用（見 開發筆記 D017） ---------- */
+const REACH = 54;                                              // 手指滑開幾個 CSS 像素算轉到底
+const fingers = new Map(), tc = { on: false, steer: null, press: null, x: 0, v: 0 };
+/* 最後用的是手指還是鍵盤滑鼠，畫面上的說明和按鈕就跟著換 */
+function touchUI(on) { if (tc.on === on) return; tc.on = on; document.body.classList.toggle('touch', on); mouse.on = false; mouse.travel = 0; if (!on) letGo(); }
+function touchDown(e) {
+  if (e.target !== canvas) return; fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (mode === 'run') {
+    if (e.clientX < innerWidth / 2) { if (tc.steer === null) { tc.steer = e.pointerId; tc.x = e.clientX; tc.v = 0; mark('stick', e.clientX, e.clientY - 58); $('knob').style.transform = ''; $('zoneL').classList.add('used'); } }
+    else if (tc.press === null) { tc.press = e.pointerId; mark('grip', e.clientX, e.clientY); $('zoneR').classList.add('used'); }
+  } else if ((mode === 'arrive' || mode === 'night') && S.endT > 2.5 && !$('end').classList.contains('on')) results();
+}
+function touchMove(e) {
+  const f = fingers.get(e.pointerId); if (!f) return; const x = e.clientX, y = e.clientY, dx = x - f.x, dy = y - f.y;
+  if (mode === 'photo') {
+    const o = [...fingers.values()].find(q => q !== f);
+    if (!o) orbit(dx, dy); else { dolly(max(hypot(f.x - o.x, f.y - o.y), 20) / max(hypot(x - o.x, y - o.y), 20)); slide(dx / 2, dy / 2, 2 * ph.d * Math.tan(ph.fov * PI / 360) / camera.zoom / innerHeight); }
+  }
+  f.x = x; f.y = y;
+  if (e.pointerId === tc.steer) {
+    // 滑過頭時中心跟著手指走，往回滑馬上就會轉回來
+    if (abs(x - tc.x) > REACH) { tc.x = x - Math.sign(x - tc.x) * REACH; mark('stick', tc.x, y - 58); }
+    const m = (x - tc.x) / REACH, a = abs(m); tc.v = a < .06 ? 0 : m * (.5 + .5 * a); $('knob').style.transform = `translateX(${(x - tc.x).toFixed(1)}px)`;
+  }
+}
+function touchUp(e) {
+  fingers.delete(e.pointerId);
+  if (e.pointerId === tc.steer) { tc.steer = null; tc.v = 0; $('stick').classList.remove('on'); }
+  if (e.pointerId === tc.press) { tc.press = null; $('grip').classList.remove('on'); }
+}
+function letGo() { fingers.clear(); tc.steer = tc.press = null; tc.v = 0; $('stick').classList.remove('on'); $('grip').classList.remove('on'); }
+function mark(id, x, y) { const e = $(id); e.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`; e.classList.add('on'); }
+/* 手機：滿版、轉成橫的。iPhone 的瀏覽器兩樣都沒有，就照原本的樣子玩 */
+async function immerse() {
+  if (!G.touch || document.fullscreenElement) return;
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch (e) { /* 沒有就算了 */ }
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && mode === 'run' && !API.manual) pause(true); });      // 手機按返回鍵會先離開滿版
+touchUI(G.touch); if (!document.fullscreenEnabled) document.body.classList.add('nofull');
+/* 手機切出去再回來，系統可能把顯示卡的東西整個收走，沙丘要重算，只能重新載入 */
+canvas.addEventListener('webglcontextlost', () => { mode = 'lost'; show('lost'); });
+$('reload').onclick = () => location.reload();
+
 function input() {
   let steer = (isDown('KeyD') || isDown('ArrowRight') ? 1 : 0) - (isDown('KeyA') || isDown('ArrowLeft') ? 1 : 0);
+  if (!steer && tc.steer !== null) steer = tc.v;
   if (!steer && mouse.on) { const m = mouse.x, d = .06; steer = abs(m) < d ? 0 : G.clamp((m - Math.sign(m) * d) * 1.9, -1, 1); }
-  const press = isDown('Space') || isDown('KeyS') || isDown('ArrowDown') || mouse.down, dash = wantDash; wantDash = false;
+  const press = isDown('Space') || isDown('KeyS') || isDown('ArrowDown') || mouse.down || tc.press !== null, dash = wantDash; wantDash = false;
   return { steer, press, dash };
 }
 
@@ -103,8 +161,8 @@ function input() {
 const S = { steer: 0, sunE: 10, shown: 1, t: 0, shake: 0, stage: -1, endT: 0, slow: 1, standT: 0, hint: 0, lastOrbS: 0, spin: 0, fade: 1, flash: 0, gateT: 0, crouch: 0, reset: false, sunRise: 0 };
 const cam = { yaw: 0, pos: new V3(), look: new V3(), fov: 58, y: 0, roll: 0, cut: true, d: 6 };
 function layer(id, on) { $(id).classList.toggle('on', on); }
-function show(...ids) { for (const i of ['title', 'hud', 'pause', 'photo', 'end']) layer(i, ids.includes(i)); document.body.classList.toggle('playing', ids.length === 1 && ids[0] === 'hud'); }
-function label() { $('mute').textContent = '聲音：' + (Sound.muted ? '關' : '開'); }
+function show(...ids) { letGo(); for (const i of ['title', 'hud', 'pause', 'photo', 'end', 'lost']) layer(i, ids.includes(i)); document.body.classList.toggle('playing', ids.length === 1 && ids[0] === 'hud'); }
+function label() { $('mute').textContent = $('tMute').textContent = '聲音：' + (Sound.muted ? '關' : '開'); }
 const best = () => { try { return JSON.parse(localStorage.getItem('zhuri.best') || 'null'); } catch (e) { return null; } };
 
 function newWorld() {
@@ -113,7 +171,7 @@ function newWorld() {
   Object.assign(S, { dir: null, stage: -1, endT: 0, slow: 1, hint: 0, shown: 1, steer: 0, crouch: 0, reset: true, flash: 0, sunRise: 0, gateT: 0 }); cam.cut = true;
 }
 function toTitle(first) {
-  newWorld(); mode = 'title'; S.t = 0; show('title'); const b = best(); $('best').textContent = b ? `最佳：${fmt(b.time)}　光 ${b.got}` : ''; if (!first) Sound.play('click');
+  newWorld(); mode = 'title'; S.t = 0; show('title'); label(); const b = best(); $('best').textContent = b ? `最佳：${fmt(b.time)}　光 ${b.got}` : ''; if (!first) Sound.play('click');
 }
 function start() {
   const still = mode === 'title'; newWorld(); if (still) S.reset = false;      // 從標題出發：人就站在原地，披風接著飄，不用重鋪（重鋪會頓一下）
@@ -131,16 +189,16 @@ function photo(on) {
   } else { mode = prevMode; show(mode === 'run' ? 'hud' : mode === 'pause' ? 'pause' : mode === 'title' ? 'title' : S.endT > 5 ? 'end' : ''); last = performance.now(); cam.cut = true; if (mode === 'run') pause(true); }
 }
 $('pSun').oninput = e => { ph.sun = +e.target.value; }; $('pFov').oninput = e => { ph.fov = +e.target.value; }; $('pDof').oninput = e => { ph.dof = +e.target.value; };
-/* 存圖：用兩倍解析度（最寬 3840）重畫一張 */
+/* 存圖：用兩倍解析度（最寬 3840）重畫一張；手機用螢幕本身的解析度 */
 async function savePhoto(noDownload) {
-  const a = innerWidth, b = innerHeight, k = min(2, 3840 / a), W2 = Math.round(a * k), H2 = Math.round(b * k);
+  const [a, b] = size(), k = G.touch ? max(1, devicePixelRatio / dense()) : min(2, 3840 / a), W2 = Math.round(a * k), H2 = Math.round(b * k);
   renderer.setSize(W2, H2, false); G.post.resize(W2, H2, 1); frame(0); const p = new Promise(r => canvas.toBlob(r, 'image/png')); const blob = await p;
   renderer.setSize(a, b, false); G.post.resize(a, b, auto.scale); frame(0);
   Sound.play('photo'); const f = $('flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
   if (!noDownload) { const l = document.createElement('a'); l.href = URL.createObjectURL(blob); const d = new Date(), z = n => String(n).padStart(2, '0'); l.download = `逐日-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`; l.click(); setTimeout(() => URL.revokeObjectURL(l.href), 5000); }
   return { blob, w: W2, h: H2 };
 }
-$('go').onclick = start; $('resume').onclick = () => pause(false); $('toPhoto').onclick = () => photo(true); $('mute').onclick = () => { Sound.setMuted(!Sound.muted); label(); }; $('restart').onclick = start; $('toTitle').onclick = () => toTitle(); $('again').onclick = start; $('endTitle').onclick = () => toTitle(); $('pSave').onclick = () => savePhoto(); $('pExit').onclick = () => photo(false);
+$('go').onclick = $('restart').onclick = $('again').onclick = () => { immerse(); start(); }; $('resume').onclick = () => { immerse(); pause(false); }; $('toPhoto').onclick = $('tPhoto').onclick = $('ePhoto').onclick = () => photo(true); $('mute').onclick = $('tMute').onclick = () => { Sound.setMuted(!Sound.muted); label(); }; $('toTitle').onclick = () => toTitle(); $('pauseBtn').onclick = () => pause(true); $('dashBtn').onpointerdown = () => { wantDash = true; }; $('endTitle').onclick = () => toTitle(); $('pSave').onclick = () => savePhoto(); $('pExit').onclick = () => photo(false);
 
 /* ---------- 介面 ---------- */
 { let h = ''; for (let i = 0; i < 7; i++) h += `<circle class="tick" cx="${114 + i * 12}" cy="66" r="2.3" stroke="rgba(255,240,215,.6)" stroke-width="1"/>`; $('ticks').innerHTML = h; }
@@ -151,21 +209,21 @@ function hud() {
   // 太陽沿著弧線往右下落，剩多少一眼就看得出來
   const at = u => { const a = -PI / 2 * u; return `${(150 + 120 * cos(a)).toFixed(1)} ${(70 + 55 * sin(a)).toFixed(1)}`; };
   let d = 'M' + at(0); for (let i = 1; i <= 16; i++) d += 'L' + at(s * i / 16); $('arc').setAttribute('d', d); $('sun').setAttribute('transform', `translate(${at(s)})`);
-  $('energy').setAttribute('stroke-dasharray', `${((w.dash > 0 ? w.dash / R.K.DASH_TIME : w.energy) * 100).toFixed(0)} 100`); $('halo').setAttribute('r', w.energy >= 1 || w.dash > 0 ? 24 : 15); $('dashTip').classList.toggle('on', w.energy >= 1);
+  const full = `${((w.dash > 0 ? w.dash / R.K.DASH_TIME : w.energy) * 100).toFixed(0)} 100`; $('energy').setAttribute('stroke-dasharray', full); $('dashRing').setAttribute('stroke-dasharray', full); $('dashBtn').classList.toggle('on', w.energy >= 1 || w.dash > 0); $('halo').setAttribute('r', w.energy >= 1 || w.dash > 0 ? 24 : 15); $('dashTip').classList.toggle('on', w.energy >= 1);
   ticks.forEach((t, i) => t.setAttribute('fill', i < w.gate ? '#ffd08a' : 'none'));
 }
 function banner(small, big) { const e = $('stage'); e.innerHTML = `<small>${small}</small>${big}`; e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); }
 function pop(t) { const e = $('pop'); e.textContent = t; e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); }
-/* 教學：邊滑邊提示，做到了就換下一句 */
+/* 教學：邊滑邊提示，做到了就換下一句。最後一欄是手機上的說法 */
 const HINTS = [
-  [() => w.time > 1.2, '下坡時按住 <b>空白鍵</b> 壓低身體，會越衝越快', () => S.hold > .9],
+  [() => w.time > 1.2, '下坡時按住 <b>空白鍵</b> 壓低身體，會越衝越快', () => S.hold > .9, '下坡時右手<b>按住</b>壓低，會越衝越快'],
   [() => true, '衝上稜線的瞬間<b>放開</b>，就會飛起來', () => S.jumped],
-  [() => true, '<b>A</b><b>D</b> 或滑鼠轉向，跟著光走', () => w.got > 6],
-  [() => w.energy >= 1, '光存滿了，按 <b>Shift</b> 光之疾走', () => w.dash > 0],
+  [() => true, '<b>A</b><b>D</b> 或滑鼠轉向，跟著光走', () => w.got > 6, '左手<b>左右滑</b>轉向，跟著光走'],
+  [() => w.energy >= 1, '光存滿了，按 <b>Shift</b> 光之疾走', () => w.dash > 0, '光存滿了，點一下 <b>疾走</b>'],
 ];
 function hints(dt) {
   const h = HINTS[S.hint], e = $('hint'); if (!h) return; S.hold = w.press ? (S.hold || 0) + dt : S.hold || 0;
-  if (!S.hintOn && h[0]() && (S.hintWait = (S.hintWait || 0) - dt) <= 0) { e.innerHTML = h[1]; e.classList.add('on'); S.hintOn = true; S.hintT = 0; }
+  if (!S.hintOn && h[0]() && (S.hintWait = (S.hintWait || 0) - dt) <= 0) { e.innerHTML = tc.on && h[3] || h[1]; e.classList.add('on'); S.hintOn = true; S.hintT = 0; }
   if (S.hintOn) { S.hintT += dt; if ((h[2]() && S.hintT > 1.4) || S.hintT > 11) { e.classList.remove('on'); S.hintOn = false; S.hint++; S.hintWait = 1.6; } }
 }
 
@@ -260,16 +318,19 @@ function tick(dt) {
 /* ---------- 鏡頭 ---------- */
 function cameraMove(dt, s, spd) {
   const k = r => 1 - exp(-r * dt), P = rs.pos, vf = G.clamp((spd - 14) / 48, 0, 1);
-  let fov, roll = 0;
+  let fov, roll = 0; cam.sx = cam.sy = 0;
   if (mode === 'title') {
     // 海報：旅人站在稜線上，左邊遠遠是日輪、右邊是太陽
-    const a = -.085 + sin(S.t * .11) * .025, d = 3.95 + sin(S.t * .07) * .12, look = .30; fov = 50; cam.yaw = look;
+    // 直的畫面塞不下這麼寬：退遠一點、繞到旅人左後方，讓他靠近太陽那一側
+    const tall = camera.aspect < 1, a = (tall ? .25 : -.085) + sin(S.t * .11) * .025, d = (tall ? 6.2 : 3.95) + sin(S.t * .07) * .12, look = tall ? .34 : .30; fov = 50; cam.yaw = look;
     cam.pos.set(P.x - sin(a) * d, P.y + .98 + sin(S.t * .13) * .05, P.z + cos(a) * d); cam.look.set(cam.pos.x + sin(look), cam.pos.y + .06, cam.pos.z - cos(look)); cam.y = P.y;
   } else if (mode === 'arrive' || mode === 'night') {
     // 日輪：繞旅人一整圈，停在他背後，太陽正從圓環中間升起來。天黑：慢慢退遠、抬頭看星星
     const t = S.endT, ok = mode === 'arrive'; if (cam.endYaw == null) { cam.endYaw = cam.yaw; cam.off = cam.pos.clone().sub(P); cam.offL = cam.look.clone().sub(P); }
     const a0 = cam.endYaw, u = ok ? G.smooth(1.2, 11, t) : G.smooth(1.5, 9, t), a = ok ? a0 + u * (2 * PI + G.SUN_AZ * .93 - a0) + sin(max(0, t - 11) * .09) * .10 : a0 + u * .30 + sin(max(0, t - 3) * .05) * .10, d = G.lerp(7.5, ok ? 7.4 : 9.2, u); cam.yaw = a;
     tmp.set(-sin(a) * d, G.lerp(2.3, ok ? 1.0 : .85, u), cos(a) * d); cam.off.lerp(tmp, k(3.5)); cam.pos.copy(P).add(cam.off); tmp.set(0, G.lerp(1.4, ok ? 3.3 : 4.8, u), 0).add(tmp2.set(cos(a), 0, sin(a)).multiplyScalar(ok ? -.9 * u : -1.6 * u)); cam.offL.lerp(tmp, k(4)); cam.look.copy(P).add(cam.offL); fov = G.lerp(62, ok ? 62 : 66, u);
+    // 小螢幕的成績會蓋到人：直的排在下半部，整個景往上挪；矮的排在左半部，景往右挪
+    if (camera.aspect < 1) cam.sy = (ok ? .17 : .25) * u; else if (innerHeight <= 520) cam.sx = -.12 * u;
   } else {
     cam.endYaw = null; let dy = rs.yaw - cam.yaw; dy = atan2(sin(dy), cos(dy)); cam.yaw += dy * (cam.cut ? 1 : k(w.ground ? 3.4 : 2.2));
     const dash = G.Rider.pose.dash, D = 5.7 + 1.9 * vf + dash * 1.2 + (w.ground ? 0 : .8), hgt = 1.95 + .35 * vf + (w.ground ? 0 : .45);
@@ -292,6 +353,7 @@ function frame(dt) {
   if (mode === 'photo') {
     const c = cos(ph.e) * ph.d; camera.position.set(ph.at.x + sin(ph.a) * c, ph.at.y + sin(ph.e) * ph.d, ph.at.z + cos(ph.a) * c); const g = H(camera.position.x, camera.position.z) + .25; if (camera.position.y < g) camera.position.y = g; camera.up.set(0, 1, 0); camera.lookAt(ph.at); camera.fov = ph.fov; G.setSun(ph.sun); S.sunE = ph.sun;
   }
+  if (mode !== 'photo' && (cam.sx || cam.sy)) camera.setViewOffset(innerWidth, innerHeight, cam.sx * innerWidth, cam.sy * innerHeight, innerWidth, innerHeight); else camera.view = null;
   camera.updateProjectionMatrix(); camera.updateMatrixWorld(); U.uCam.value.copy(camera.position);
   G.Terrain.update(camera); G.sky.update(camera);
   G.shadows.update(0, tmp.copy(rs.pos).setY(rs.pos.y + .9));
@@ -308,7 +370,7 @@ function frame(dt) {
   G.post.render(camera, max(dt, 1 / 240), { blur: .46, still, sunSeen: S.seen, expo: 1 + S.flash * .22, dof: mode === 'photo' ? ph.dof * 1.6 : 0 });
 }
 function loop(t) {
-  requestAnimationFrame(loop); if (API.manual) { last = t; return; }
+  requestAnimationFrame(loop); if (API.manual || mode === 'lost') { last = t; return; }
   const dt = G.clamp((t - last) / 1000, 0, .1); last = t; const a = performance.now(); tick(dt); gpuBegin(); frame(dt); gpuEnd(); API.cpu += (performance.now() - a - API.cpu) * .05; autoScale(dt); if (API.onFrame) API.onFrame(dt);
   renderer.info.reset();
 }
@@ -318,7 +380,7 @@ const API = window.__game = {
   ready: false, manual: false, auto: false, input: null, cam: null, sun: null, storm: null, world: null, cpu: 0, keepOnBlur: false, bootMs: 0,
   get mode() { return mode; }, get wd() { return wd; }, get quality() { return auto; }, get camera() { return camera; }, get renderer() { return renderer; }, get view() { return S; }, get rider() { return rs; }, get photoState() { return ph; },
   start, toTitle, pause, photo, savePhoto, resize,
-  lockScale(s) { auto.lock = s != null; if (s != null) { auto.scale = s; G.post.resize(innerWidth, innerHeight, s); } },
+  lockScale(s) { auto.lock = s != null; if (s != null) { auto.scale = s; G.post.resize(...size(), s); } },
   /* 直接跳到旅程的某個地方：s 走了幾公尺、lat 離路線多遠、sun 剩多少、speed、gate 過了幾道門 */
   jump(o) {
     if (mode !== 'run') start(); newWorld(); mode = 'run'; show('hud'); const s = o.s || 0; w.z = wd.startZ - s; w.x = (o.path === false ? wd.center(w.z) : wd.path(s)) + (o.lat || 0); w.yaw = o.yaw != null ? o.yaw : wd.dirAt(w.z); if (o.sun != null) { w.sun = S.shown = o.sun; }
@@ -330,5 +392,5 @@ const API = window.__game = {
 };
 window.ready = false;
 addEventListener('resize', () => { if (renderer && G.post && G.post.target) { resize(); if (mode === 'photo' || mode === 'pause' || API.manual) frame(0); } });
-boot().catch(e => { console.error(e); const d = document.createElement('div'); d.className = 'err'; d.textContent = '開不起來：' + e.message + '。請用 Chrome 或 Edge 開啟，並確認瀏覽器有開硬體加速。'; $('loading').appendChild(d); $('loadText').textContent = ''; });
+boot().catch(e => { console.error(e); const d = document.createElement('div'); d.className = 'err'; d.textContent = '開不起來：' + e.message + (G.touch ? '。請把瀏覽器更新到最新版再試；太舊的手機跑不動。' : '。請用 Chrome 或 Edge 開啟，並確認瀏覽器有開硬體加速。'); $('loading').appendChild(d); $('loadText').textContent = ''; });
 })();

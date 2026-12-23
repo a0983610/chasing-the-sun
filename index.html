@@ -2,14 +2,15 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0d0a12">
 <title>逐日</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23281a2c'/%3E%3Ccircle cx='16' cy='15' r='7' fill='none' stroke='%23f2b25a' stroke-width='2.4'/%3E%3Cpath d='M3 25 Q12 18 20 23 T30 21 V32 H3Z' fill='%23c8703a'/%3E%3C/svg%3E">
 <style>
   :root { --ink: #fff3dc; --gold: #f6c27a; --dim: rgba(255, 240, 215, .62); --kai: "DFKai-SB", "BiauKaiTC", "BiauKai", "Kaiti TC", "KaiTi", "Noto Serif TC", serif; --hei: "Microsoft JhengHei Light", "Microsoft JhengHei UI Light", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; --lat: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #0d0a12; overflow: hidden; color: var(--ink); font-family: var(--hei); user-select: none; -webkit-user-select: none; }
-  canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; outline: none; }
+  html, body { margin: 0; height: 100%; background: #0d0a12; overflow: hidden; color: var(--ink); font-family: var(--hei); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: none; overscroll-behavior: none; }
+  canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }      /* 不用 100vh：手機的網址列會佔掉一截，畫面會被拉長 */
   .layer { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .9s ease; visibility: hidden; }
   .layer.on { opacity: 1; visibility: visible; }
   .layer.on .hit { pointer-events: auto; }
@@ -20,7 +21,7 @@
   #loading { background: radial-gradient(120% 90% at 50% 108%, #6b3a2c 0%, #35203a 38%, #120d1a 78%); transition: opacity 1.4s ease; z-index: 9; display: grid; place-items: center; }
   #loading svg { width: 132px; height: 132px; overflow: visible; }
   #loading .t { position: absolute; bottom: 16%; letter-spacing: .5em; text-indent: .5em; font-size: 13px; color: var(--dim); }
-  #loading .err { position: absolute; bottom: 24%; max-width: 560px; text-align: center; line-height: 1.9; font-size: 15px; }
+  #loading .err { position: absolute; bottom: 24%; max-width: min(560px, 86vw); text-align: center; line-height: 1.9; font-size: 15px; }
 
   /* 標題 */
   #title .name { position: absolute; right: 9.5vw; top: 12vh; font-family: var(--kai); font-weight: 400; margin: 0; font-size: min(21vh, 13vw); line-height: 1.02; writing-mode: vertical-rl; letter-spacing: .02em; text-shadow: 0 0 46px rgba(255, 176, 90, .45), 0 2px 18px rgba(60, 20, 20, .35); }
@@ -50,7 +51,7 @@
 
   /* 暫停、拍照、結局 */
   #pause.on { backdrop-filter: blur(5px); } #photo.on .bar { backdrop-filter: blur(9px); }
-  #pause { background: rgba(18, 10, 22, .46); display: grid; place-items: center; transition-duration: .35s; }
+  #pause, #lost { background: rgba(18, 10, 22, .46); display: grid; place-items: center; transition-duration: .35s; }
   .menu { text-align: center; } .menu h2 { font-family: var(--kai); font-weight: 400; font-size: 54px; letter-spacing: .4em; text-indent: .4em; margin: 0 0 30px; }
   .menu button { display: block; margin: 6px auto; padding: 9px 26px; font-size: 17px; letter-spacing: .3em; text-indent: .3em; color: var(--dim); transition: color .25s; } .menu button:hover { color: var(--ink); }
   .menu .keys { font-size: 13px; line-height: 2.3; letter-spacing: .1em; margin-top: 30px; color: var(--dim); }
@@ -66,6 +67,44 @@
   #end .again { font-size: 18px; letter-spacing: .36em; padding: 10px 0; border-bottom: 1px solid rgba(255, 214, 160, .5); } #end .again:hover { color: var(--gold); } #end .to { margin-left: 34px; font-size: 14px; letter-spacing: .24em; color: var(--dim); } #end .to:hover { color: var(--ink); }
   .noui .layer:not(#loading):not(#photo) { opacity: 0 !important; }
   .playing canvas#view { cursor: none; }
+
+  /* 觸控：kb 是鍵盤滑鼠才看得到的字，tc 是手指才看得到的（見 開發筆記 D017） */
+  body:not(.touch) .tc, body.touch .kb { display: none !important; }
+  :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); }      /* 瀏海和圓角 */
+  #pauseBtn { position: absolute; right: calc(12px + var(--sr)); top: calc(10px + var(--st)); width: 48px; height: 48px; padding: 0; opacity: .8; }
+  #pauseBtn::before, #pauseBtn::after { content: ""; position: absolute; top: 15px; width: 2px; height: 18px; background: var(--ink); box-shadow: 0 0 6px rgba(40, 10, 10, .7); } #pauseBtn::before { left: 19px; } #pauseBtn::after { right: 19px; }
+  #dashBtn { position: absolute; right: calc(22px + var(--sr)); bottom: clamp(140px, 27vh, 230px); width: 78px; height: 78px; padding: 0; opacity: .42; transition: opacity .4s; font-family: var(--kai); font-size: 19px; letter-spacing: .1em; text-indent: .1em; text-shadow: 0 1px 6px rgba(40, 10, 10, .8); }
+  #dashBtn.on { opacity: 1; color: #ffe2ac; } #dashBtn svg { position: absolute; inset: 0; } #dashBtn span { position: relative; }
+  #dashBtn i { position: absolute; inset: -14px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 176, 84, .55) 30%, transparent 70%); opacity: 0; } #dashBtn.on i { animation: breathe 1.5s ease-in-out infinite; } @keyframes breathe { 0%, 100% { opacity: .35; transform: scale(.94); } 50% { opacity: .85; transform: scale(1.06); } }
+  #stick, #grip { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .25s; will-change: transform, opacity; } #stick.on, #grip.on { opacity: 1; }
+  #stick::before { content: ""; position: absolute; left: -66px; top: -1px; width: 132px; height: 2px; background: linear-gradient(90deg, transparent, rgba(255, 240, 215, .75), transparent); }
+  #knob { position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; border-radius: 50%; background: #fff0cf; box-shadow: 0 0 0 5px rgba(255, 176, 84, .35), 0 0 16px 4px rgba(255, 176, 84, .5); }
+  #grip::before { content: ""; position: absolute; left: -50px; top: -50px; width: 100px; height: 100px; border-radius: 50%; border: 1.5px solid rgba(255, 208, 138, .85); background: radial-gradient(circle, rgba(255, 176, 84, .30), rgba(255, 176, 84, .05) 70%); }
+  .zone { position: absolute; bottom: calc(15vh + var(--sb)); width: 50%; text-align: center; font-size: 14px; letter-spacing: .2em; text-indent: .2em; color: var(--ink); text-shadow: 0 1px 10px rgba(40, 12, 16, .95); transition: opacity .8s; } .zone.used { opacity: 0; } #zoneL { left: 0; } #zoneR { right: 0; }
+  .zone::before { content: ""; display: block; width: 58px; height: 58px; margin: 0 auto 10px; border-radius: 50%; border: 1.5px solid rgba(255, 240, 215, .6); background: radial-gradient(circle, rgba(255, 176, 84, .28), transparent 72%); }
+  #title .tools { position: absolute; left: calc(5vw + var(--sl)); top: calc(3vh + var(--st)); display: flex; gap: 22px; } #title .tools button { min-width: 48px; text-align: left; padding: 14px 2px; font-size: 14px; letter-spacing: .2em; color: var(--ink); opacity: .82; text-shadow: 0 1px 10px rgba(40, 12, 16, .8); }
+  .touch #title .best { left: calc(5vw + var(--sl)); top: calc(3vh + 50px + var(--st)); }
+  .turn { display: none; } .touch #photo input { height: 34px; } .touch #photo .bar button { padding: 12px 8px; } .touch .menu button { padding: 11px 26px; } .touch #end button { min-width: 48px; padding-top: 12px; padding-bottom: 12px; text-align: left; }
+  .touch #photo .tip { top: calc(16px + var(--st)); bottom: auto; }
+
+  /* 矮的畫面（手機橫拿） */
+  @media (max-height: 520px) {
+    #hud .dial { width: 240px; margin-left: -120px; top: 10px; } #hud .dash { top: 76px; } #stage { font-size: 34px; top: 27vh; } .hint { font-size: 15px; bottom: 7vh; }
+    #title .go { font-size: 19px; padding: 14px 20px; } #title .lat { font-size: 12px; letter-spacing: .2em; }
+    .menu { display: grid; grid-template-columns: auto auto; column-gap: 9vw; align-items: center; } .menu h2 { grid-column: 1; grid-row: 1 / 4; font-size: 46px; margin: 0; align-self: end; } .menu .keys { grid-column: 1; grid-row: 4 / 6; margin: 12px 0 0; align-self: start; font-size: 12px; line-height: 2; } .menu button { grid-column: 2; margin: 0; font-size: 16px; }
+    #photo .bar { gap: 14px; padding: 5px 20px; bottom: calc(12px + var(--sb)); } #photo input { width: 92px; }
+    #end { background: linear-gradient(90deg, rgba(30, 11, 20, .68) 0%, rgba(30, 11, 20, .46) 36%, transparent 62%); } #end .box { bottom: 5vh; left: calc(6vw + var(--sl)); width: 39vw; } #end p { font-size: 14px; letter-spacing: .1em; line-height: 1.75; margin: 6px 0 12px; } #end dl { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 10px 8px; margin-bottom: 8px; } #end dt { letter-spacing: .12em; margin-bottom: 2px; } #end dd { font-size: 22px; } #end h2 { font-size: 46px; } #end .again { white-space: nowrap; letter-spacing: .24em; } #end .to { margin-left: 20px; letter-spacing: .14em; white-space: nowrap; } #end button { padding-left: 0; padding-right: 0; }
+  }
+  /* 窄的畫面（手機直拿） */
+  @media (max-width: 600px) and (orientation: portrait) {
+    #title .name { font-size: 21vw; right: 8vw; top: calc(9vh + var(--st)); } #title .lat { right: calc(8vw + 24vw); top: calc(9.6vh + var(--st)); } #title .go { right: calc(8vw + 10.7vw); top: calc(11vh + 43vw + var(--st)); padding: 14px 20px; }
+    #title .keys { white-space: normal; width: 88vw; text-align: center; line-height: 2.1; bottom: calc(3.6vh + var(--sb)); }
+    .hand { display: block; } .dot { display: none; } .nofull .turn { display: block; color: var(--gold); }
+    #hud .dial { --w: min(250px, 62vw); width: var(--w); margin-left: calc(var(--w) / -2); top: calc(26px + var(--st)); } #stage { font-size: 36px; } #stage, .hint { padding: 0 7vw; } .hint { font-size: 16px; line-height: 2; top: calc(108px + var(--st)); bottom: auto; } #pop { top: 41vh; }
+    .menu .keys { padding: 0 8vw; }
+    #photo .bar { flex-wrap: wrap; justify-content: center; gap: 2px 22px; width: calc(100vw - 28px); white-space: nowrap; border-radius: 24px; padding: 12px 14px; bottom: calc(14px + var(--sb)); } #photo label { width: 100%; justify-content: center; } #photo input { width: 62vw; }
+    #end { background: linear-gradient(0deg, rgba(30, 11, 20, .72) 0%, rgba(30, 11, 20, .42) 42%, transparent 68%); } #end .box { right: 7vw; bottom: calc(5vh + var(--sb)); } #end h2 { font-size: 54px; } #end p { font-size: 15px; letter-spacing: .1em; line-height: 1.8; margin: 8px 0 16px; } #end dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 10px; margin-bottom: 14px; } #end dt { margin-bottom: 2px; } #end dd { font-size: 25px; } #end .to { margin-left: 22px; }
+  }
 </style>
 </head>
 <body>
@@ -78,15 +117,22 @@
     <g id="ticks"></g>
     <g id="sun"><circle id="halo" r="16" fill="rgba(255,176,84,.22)"/><circle r="6.2" fill="#fff0cf"/><circle r="11" stroke="rgba(255,240,215,.28)" stroke-width="1.6"/><circle id="energy" r="11" stroke="#ffc46e" stroke-width="2.1" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90)"/></g>
   </svg>
-  <div class="dash" id="dashTip">Shift　光之疾走</div>
+  <div class="dash kb" id="dashTip">Shift　光之疾走</div>
   <div id="stage"></div><div id="pop"></div><div id="hint" class="hint"></div>
+  <div class="tc">
+    <div class="zone" id="zoneL">左右滑　轉向</div><div class="zone" id="zoneR">按住　壓低</div>
+    <div id="stick"><div id="knob"></div></div><div id="grip"></div>
+    <button class="hit" id="pauseBtn" aria-label="暫停"></button>
+    <button class="hit" id="dashBtn" aria-label="光之疾走"><i></i><svg viewBox="-39 -39 78 78" fill="none"><circle r="35" fill="rgba(60,22,24,.30)" stroke="rgba(255,240,215,.45)" stroke-width="1.4"/><circle id="dashRing" r="35" stroke="#ffc46e" stroke-width="3" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90)"/></svg><span>疾走</span></button>
+  </div>
 </div>
 
 <div id="title" class="layer">
   <div class="best" id="best"></div>
   <h1 class="name">逐日</h1><div class="lat">Chasing the Sun</div>
   <button class="go hit" id="go">啟程</button>
-  <div class="keys"><b>A</b><b>D</b>或滑鼠 轉向　·　<b>空白鍵</b>或滑鼠左鍵 按住壓低、放開飛起　·　<b>Shift</b>光之疾走　·　<b>P</b>拍照　<b>Esc</b>暫停　<b>M</b>靜音</div>
+  <div class="keys"><span class="kb"><b>A</b><b>D</b>或滑鼠 轉向　·　<b>空白鍵</b>或滑鼠左鍵 按住壓低、放開飛起　·　<b>Shift</b>光之疾走　·　<b>P</b>拍照　<b>Esc</b>暫停　<b>M</b>靜音</span><span class="tc"><span class="hand">左手<b>左右滑</b>轉向</span><span class="dot">　·　</span><span class="hand">右手<b>按住</b>壓低、<b>放開</b>飛起</span><span class="turn">把手機橫過來，看得更遠</span></span></div>
+  <div class="tools tc"><button class="hit" id="tPhoto">拍照</button><button class="hit" id="tMute">聲音：開</button></div>
 </div>
 
 <div id="pause" class="layer"><div class="menu">
@@ -96,14 +142,16 @@
 </div></div>
 
 <div id="photo" class="layer">
-  <div class="tip">拖曳轉動　滾輪遠近　右鍵拖曳平移　Esc 離開</div>
+  <div class="tip"><span class="kb">拖曳轉動　滾輪遠近　右鍵拖曳平移　Esc 離開</span><span class="tc">單指轉動　兩指縮放、平移</span></div>
   <div class="bar hit"><label>太陽<input id="pSun" type="range" min="-9" max="20" step="0.1"></label><label>視角<input id="pFov" type="range" min="16" max="95" step="1"></label><label>景深<input id="pDof" type="range" min="0" max="1" step="0.01" value="0"></label><button id="pSave">存成圖</button><button id="pExit">離開</button></div>
 </div>
 
 <div id="end" class="layer"><div class="box">
   <h2 id="endName"></h2><p id="endText"></p><dl id="endStats"></dl>
-  <button class="again hit" id="again">再次啟程</button><button class="to hit" id="endTitle">回到標題</button>
+  <button class="again hit" id="again">再次啟程</button><button class="to hit" id="endTitle">回到標題</button><button class="to hit tc" id="ePhoto">拍照</button>
 </div></div>
+
+<div id="lost" class="layer"><div class="menu"><h2>風停了</h2><button class="hit" id="reload">重新載入</button><div class="keys">切到別的 App 太久，系統把畫面收走了</div></div></div>
 
 <div id="loading" class="layer on">
   <svg viewBox="-66 -66 132 132" fill="none"><circle r="46" stroke="rgba(255,230,190,.16)" stroke-width="1.5"/><circle id="bar" r="46" stroke="#f3b566" stroke-width="2.4" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90)" stroke-linecap="round"/><circle id="core" r="9" fill="#ffd9a0" opacity=".55"/></svg>

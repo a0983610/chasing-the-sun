@@ -96,7 +96,7 @@ function schedule(mood) {                               // mood：energy 0～1�
   padF.frequency.setTargetAtTime(300 + 900 * mood.energy + 200 * (1 - mood.tense), now, 2);
 }
 
-function unlock() { allowed = true; prepare(); if (ac && ac.state === 'suspended') ac.resume(); }
+function unlock() { allowed = true; prepare(); if (ac && ac.state !== 'running') ac.resume(); }      // iPhone 接完電話是 interrupted，不是 suspended
 function prepare() {
   if (ac || broken) return;
   try {

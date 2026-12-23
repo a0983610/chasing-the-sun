@@ -16,7 +16,7 @@ attribute float aAO; varying vec3 vP,vN,vB,vFC; varying float vA,vGr; uniform sa
 #else
 #define MM modelMatrix
 #endif
-void main(){ mat4 M=MM; vec4 w=M*vec4(position,1.); vP=w.xyz; vB=position; vA=aAO; vN=mat3(M)*normal; vGr=textureLod(uHeightTex,tileUV(vP.xz),0.).x; vFC=fogColor(normalize(vP-uCam)); gl_Position=projectionMatrix*viewMatrix*w; }`;
+void main(){ mat4 M=MM; vec4 w=M*vec4(position,1.); vP=w.xyz; vB=position; vA=aAO; vN=mat3(M)*normal; vGr=heightAt(uHeightTex,tileUV(vP.xz),0.); vFC=fogColor(normalize(vP-uCam)); gl_Position=projectionMatrix*viewMatrix*w; }`;
 const STONE_F = G.GLSL.lit + `
 varying vec3 vP,vN,vB,vFC; varying float vA,vGr; uniform float uLit,uSeed,uFlash; uniform vec3 uGlowCol;
 /* 發光的刻槽在哪：直接用 shapes.js 同一條式子算，線才是直的（用頂點記的話會一節一節歪掉） */
@@ -124,7 +124,7 @@ void main(){
   float vein=(v-.5)/(.18+.9*a)*3.2; float arcs=smoothstep(.070,.030,abs(fract(vein)-.5))*smoothstep(.92,.80,a)*smoothstep(.20,.30,a)*step(abs(vein),2.6)*(.55+.45*step(.5,fract(a*14.+floor(vein)*.37))); float eye=smoothstep(.016,.008,abs(length((vec2(a,v)-vec2(.46,.50))*vec2(1.2,.55))-.10));
   float gold=clamp(edge+arcs*.8+eye,0.,1.)*(.6+.4*th); if(belly){ alb=mix(alb,vec3(.30,.245,.185)*(.55+.6*n)*(.8+.3*th),.80*(1.-smoothstep(.45,.95,a))); gold*=.5; }
   alb*=1.-seam*.45; alb=mix(alb,vec3(.62,.40,.15),gold);
-  float ab=vP.y-textureLod(uHeightTex,tileUV(vP.xz),1.).x, sh=propShadow(vP);
+  float ab=vP.y-heightAt(uHeightTex,tileUV(vP.xz),1.), sh=propShadow(vP);
   vec3 c=litObject(alb,N,V,vP,.9,mix(.06,.5,gold),gold*.7,.25,sh,ab);
   float hor=textureLod(uShadeTex,tileUV(vP.xz),1.).z-max(ab,0.)*.012;
   c+=mix(vec3(.05,.30,.30),vec3(.55,.35,.12),gold)*uSunCol*duneShadow(hor)*max(-dot(N,uSunDir),0.)*.30*(tail?1.:smoothstep(.10,.75,a));
